@@ -21,6 +21,9 @@
 #include "FileUpload.h"
 #include "History.h"
 
+static const int             BASE_WIDTH = 320;
+static const int             BASE_HEIGHT = 240;
+
 static LPDIRECT3D9           g_pD3D = NULL;
 static LPDIRECT3DDEVICE9     g_pd3dDevice = NULL;
 static D3DPRESENT_PARAMETERS g_d3dpp = {};
@@ -36,7 +39,50 @@ struct Row {
     bool uploading;
 };
 
-static bool CreateDevice(HWND hwnd) {
+static int GetInitialScale() {
+    HDC hdc = GetDC(NULL);
+    int dpi = 96;
+    if (hdc) {
+        dpi = GetDeviceCaps(hdc, LOGPIXELSX);
+        ReleaseDC(NULL, hdc);
+    }
+    int scale = (dpi + 48) / 96;
+    if (scale < 1) scale = 1;
+    if (scale > 3) scale = 3;
+    return scale;
+}
+
+static void ResizeClientArea(HWND hwnd, DWORD style, int clientW, int clientH, bool preservePos) {
+    RECT wr = { 0, 0, clientW, clientH };
+    AdjustWindowRect(&wr, style, FALSE);
+    int winW = wr.right - wr.left;
+    int winH = wr.bottom - wr.top;
+
+    RECT curWin = { 100, 100, 100 + winW, 100 + winH };
+    RECT curClient = { 0, 0, 0, 0 };
+    if (GetWindowRect(hwnd, &curWin) && GetClientRect(hwnd, &curClient)) {
+        int frameW = (curWin.right - curWin.left) - (curClient.right - curClient.left);
+        int frameH = (curWin.bottom - curWin.top) - (curClient.bottom - curClient.top);
+        winW = clientW + frameW;
+        winH = clientH + frameH;
+    }
+
+    int x = preservePos ? curWin.left : 100;
+    int y = preservePos ? curWin.top : 100;
+
+    HMONITOR hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi = { sizeof(MONITORINFO) };
+    if (GetMonitorInfoA(hMon, &mi)) {
+        if (x + winW > mi.rcWork.right)  x = mi.rcWork.right - winW;
+        if (y + winH > mi.rcWork.bottom) y = mi.rcWork.bottom - winH;
+        if (x < mi.rcWork.left)          x = mi.rcWork.left;
+        if (y < mi.rcWork.top)           y = mi.rcWork.top;
+    }
+
+    SetWindowPos(hwnd, NULL, x, y, winW, winH, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static bool CreateDevice(HWND hwnd, UINT width, UINT height) {
     g_pD3D = Direct3DCreate9(D3D_SDK_VERSION);
     if (!g_pD3D)
         return false;
@@ -44,8 +90,8 @@ static bool CreateDevice(HWND hwnd) {
     ZeroMemory(&g_d3dpp, sizeof(g_d3dpp));
     g_d3dpp.Windowed = TRUE;
     g_d3dpp.SwapEffect = D3DSWAPEFFECT_DISCARD;
-    g_d3dpp.BackBufferWidth = 320;
-    g_d3dpp.BackBufferHeight = 240;
+    g_d3dpp.BackBufferWidth = width;
+    g_d3dpp.BackBufferHeight = height;
     g_d3dpp.BackBufferFormat = D3DFMT_UNKNOWN;
     g_d3dpp.EnableAutoDepthStencil = FALSE;
     g_d3dpp.PresentationInterval = D3DPRESENT_INTERVAL_ONE;
@@ -96,6 +142,8 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 g_ResizeHeight = HIWORD(lParam);
             }
             return 0;
+        case WM_MENUCHAR:
+            return MAKELRESULT(0, MNC_CLOSE);
         case WM_SYSCOMMAND:
             if ((wParam & 0xfff0) == SC_KEYMENU)
                 return 0;
@@ -126,8 +174,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     WNDCLASSEXA wc = { sizeof(WNDCLASSEXA), CS_CLASSDC, WndProc, 0L, 0L, hInstance, hIconBig, NULL, NULL, NULL, "Armax-Display", hIconSmall };
     RegisterClassExA(&wc);
 
+    int currentScale = GetInitialScale();
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT wr = { 0, 0, 320, 240 };
+    RECT wr = { 0, 0, BASE_WIDTH * currentScale, BASE_HEIGHT * currentScale };
     AdjustWindowRect(&wr, style, FALSE);
 
     HWND hwnd = CreateWindowA(wc.lpszClassName, "Armax-Display", style, 100, 100,
@@ -137,6 +186,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         return 1;
     }
 
+    ResizeClientArea(hwnd, style, BASE_WIDTH * currentScale, BASE_HEIGHT * currentScale, false);
+
     DragAcceptFiles(hwnd, TRUE);
 
     BOOL darkMode = TRUE;
@@ -145,11 +196,22 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     SendMessageA(hwnd, WM_SETICON, ICON_BIG, (LPARAM)hIconBig);
     SendMessageA(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hIconSmall);
 
-    if (!CreateDevice(hwnd)) {
+    if (!CreateDevice(hwnd, (UINT)(BASE_WIDTH * currentScale), (UINT)(BASE_HEIGHT * currentScale))) {
         DestroyWindow(hwnd);
         UnregisterClassA(wc.lpszClassName, wc.hInstance);
         return 1;
     }
+    g_ResizeWidth = g_ResizeHeight = 0;
+
+    auto applyWindowScale = [&](int newScale) {
+        if (newScale < 1) newScale = 1;
+        if (newScale > 3) newScale = 3;
+        if (newScale == currentScale)
+            return;
+
+        currentScale = newScale;
+        ResizeClientArea(hwnd, style, BASE_WIDTH * currentScale, BASE_HEIGHT * currentScale, true);
+    };
 
     ShowWindow(hwnd, SW_SHOWDEFAULT);
     UpdateWindow(hwnd);
@@ -354,6 +416,19 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
 
+        if (io.KeyAlt && !io.KeyCtrl) {
+            if (ImGui::IsKeyPressed(ImGuiKey_1, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad1, false)) {
+                applyWindowScale(1);
+                io.InputQueueCharacters.resize(0);
+            } else if (ImGui::IsKeyPressed(ImGuiKey_2, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad2, false)) {
+                applyWindowScale(2);
+                io.InputQueueCharacters.resize(0);
+            } else if (ImGui::IsKeyPressed(ImGuiKey_3, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad3, false)) {
+                applyWindowScale(3);
+                io.InputQueueCharacters.resize(0);
+            }
+        }
+
         if (hSerial != INVALID_HANDLE_VALUE) {
             if (fileUpload.IsUploading()) {
                 io.InputQueueCharacters.resize(0);
@@ -523,6 +598,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             }
         }
 
+        int renderScale = (int)(g_d3dpp.BackBufferWidth / BASE_WIDTH);
+        if (renderScale < 1) renderScale = 1;
+        const float scale = (float)renderScale;
+
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(vp->WorkPos);
         ImGui::SetNextWindowSize(vp->WorkSize);
@@ -531,14 +610,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                                  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus;
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 8.0f * scale));
 
         ImGui::Begin("Display", nullptr, flags);
         {
-            const float scale = 1.0f;
             const ImU32 white = IM_COL32(255, 255, 255, 255);
             ImDrawList* dl = ImGui::GetWindowDrawList();
-            ImVec2 o(floorf(vp->WorkPos.x + 8.0f), floorf(vp->WorkPos.y + 8.0f));
+            ImVec2 o(floorf(vp->WorkPos.x + 8.0f * scale), floorf(vp->WorkPos.y + 8.0f * scale));
 
             if (hSerial == INVALID_HANDLE_VALUE) {
                 FwStatus status = fwStatus.load();
