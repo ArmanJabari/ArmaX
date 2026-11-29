@@ -15,6 +15,18 @@ poller = select.poll()
 poller.register(sys.stdin, select.POLLIN)
 
 PROTECTED = ("main.py",)
+CTRL_TOKENS = (
+    "__clear__",
+    "__run_start__",
+    "__run_end__",
+    "__key_start__",
+    "__key_end__",
+    "__send_file__",
+    "__put_ready__",
+    "__ack__",
+    "__put_ok__",
+    "__put_err__",
+)
 
 def get_short_path():
     cwd = os.getcwd().upper()
@@ -61,6 +73,34 @@ def render_ls_page(entries, page, total_pages):
     chunk = entries[start:start + 17]
     for entry in chunk:
         sys.stdout.write(format_entry(entry))
+    for _ in range(17 - len(chunk)):
+        sys.stdout.write(" \n")
+    sys.stdout.write(f"[{page + 1:02d}|{total_pages:02d}] (B)ACK (N)EXT (Q)UIT\n")
+
+def load_view_lines(fname, width=36):
+    lines = []
+    with open(fname, "r") as f:
+        for raw_line in f:
+            if "\x00" in raw_line:
+                raise UnicodeError
+            text = raw_line.rstrip("\r\n").replace("\t", "  ")
+            if not text:
+                lines.append(" ")
+            else:
+                for i in range(0, len(text), width):
+                    chunk = text[i:i + width]
+                    if chunk in CTRL_TOKENS:
+                        chunk += " "
+                    lines.append(chunk)
+    return lines
+
+def render_view_page(header, lines, page, total_pages):
+    sys.stdout.write("__clear__\n")
+    sys.stdout.write(header + "\n")
+    start = page * 17
+    chunk = lines[start:start + 17]
+    for ln in chunk:
+        sys.stdout.write(ln + "\n")
     for _ in range(17 - len(chunk)):
         sys.stdout.write(" \n")
     sys.stdout.write(f"[{page + 1:02d}|{total_pages:02d}] (B)ACK (N)EXT (Q)UIT\n")
@@ -301,6 +341,70 @@ while True:
                         sys.stdout.write("FILE_WRITTEN\n")
                     except Exception:
                         sys.stdout.write("WRITE_FAILED\n")
+
+        elif raw == "view" or raw.startswith("view "):
+            parts = line.split(None, 1)
+            if len(parts) < 2 or not parts[1].strip():
+                sys.stdout.write("MISSING_NAME\n")
+            else:
+                req_name = parts[1].strip()
+                fname = None
+                for entry in os.ilistdir():
+                    if not (entry[1] & 0x4000) and entry[0].lower() == req_name.lower():
+                        fname = entry[0]
+                        break
+                if fname is None:
+                    sys.stdout.write("FILE_NOT_FOUND\n")
+                elif is_protected(fname):
+                    sys.stdout.write("PROTECTED FILE\n")
+                else:
+                    try:
+                        gc.collect()
+                        lines = load_view_lines(fname, 36)
+
+                        if not lines:
+                            sys.stdout.write("EMPTY\n")
+                        elif len(lines) <= 17:
+                            for ln in lines:
+                                sys.stdout.write(ln + "\n")
+                        else:
+                            header = fname.upper()
+                            if len(header) > 36:
+                                header = header[:33] + "..."
+                            total_pages = (len(lines) + 16) // 17
+                            page = 0
+                            drain_stdin()
+                            sys.stdout.write("__run_start__\n__key_start__\n")
+                            render_view_page(header, lines, page, total_pages)
+                            try:
+                                while True:
+                                    ch = sys.stdin.read(1)
+                                    if not ch or ch == "\x03":
+                                        break
+                                    cmd = ch.lower()
+                                    if cmd == "q":
+                                        sys.stdout.write("__clear__\n")
+                                        break
+                                    elif cmd == "n":
+                                        if page + 1 < total_pages:
+                                            page += 1
+                                            render_view_page(header, lines, page, total_pages)
+                                    elif cmd == "b":
+                                        if page > 0:
+                                            page -= 1
+                                            render_view_page(header, lines, page, total_pages)
+                            except KeyboardInterrupt:
+                                pass
+                            sys.stdout.write("__key_end__\n__run_end__\n")
+                        lines = None
+                        gc.collect()
+                    except UnicodeError:
+                        sys.stdout.write("BINARY_FILE\n")
+                    except MemoryError:
+                        gc.collect()
+                        sys.stdout.write("FILE_TOO_LARGE\n")
+                    except Exception:
+                        sys.stdout.write("VIEW_FAILED\n")
 
         elif raw == "run" or raw.startswith("run "):
             parts = line.split(None, 1)
