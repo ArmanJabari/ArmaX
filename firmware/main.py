@@ -27,6 +27,33 @@ CTRL_TOKENS = (
     "__put_ok__",
     "__put_err__",
 )
+HELP = (
+    "led 0           LED Off",
+    "led 1           LED On",
+    "cpu -t          Temperature",
+    "cpu -f          Get Frequency",
+    "cpu -f <MHz>    Set Freq (48-250)",
+    "ram -f          Free RAM",
+    "ram -a          Used RAM",
+    "ram -t          Total RAM",
+    "disk -f         Free Disk",
+    "disk -a         Used Disk",
+    "disk -t         Total Disk",
+    "uptime          Time Since Boot",
+    "cd <path>       Change Dir",
+    "ls              List Files",
+    "mk -f <n..>     Make File",
+    "mk -d <n..>     Make Dir",
+    "rm -f <n..>     Remove File",
+    "rm -d <n..>     Remove Dir",
+    "write <n> <txt> Write Text To File",
+    "view <name>     View File",
+    "run <name>      Run Script",
+    "upload          Drop File On Window",
+    "clear           Clear Screen",
+    "sys -u          Update Firmware",
+    "help            This List",
+)
 
 def get_short_path():
     cwd = os.getcwd()
@@ -126,6 +153,33 @@ def render_view_page(header, lines, page, total_pages):
         sys.stdout.write(" \n")
     sys.stdout.write(f"[{page + 1:02d}|{total_pages:02d}] (B)ACK (N)EXT (Q)UIT\n")
 
+def paginate_lines(header, lines):
+    total_pages = (len(lines) + 16) // 17
+    page = 0
+    drain_stdin()
+    sys.stdout.write("__run_start__\n__key_start__\n")
+    render_view_page(header, lines, page, total_pages)
+    try:
+        while True:
+            ch = sys.stdin.read(1)
+            if not ch or ch == "\x03":
+                break
+            cmd = ch.lower()
+            if cmd == "q":
+                sys.stdout.write("__clear__\n")
+                break
+            elif cmd == "n":
+                if page + 1 < total_pages:
+                    page += 1
+                    render_view_page(header, lines, page, total_pages)
+            elif cmd == "b":
+                if page > 0:
+                    page -= 1
+                    render_view_page(header, lines, page, total_pages)
+    except KeyboardInterrupt:
+        pass
+    sys.stdout.write("__key_end__\n__run_end__\n")
+
 def confirm_prompt(msg):
     drain_stdin()
     sys.stdout.write(msg + "\n")
@@ -215,6 +269,13 @@ while True:
 
         elif raw == "clear":
             sys.stdout.write("__clear__\n")
+
+        elif raw == "help":
+            if len(HELP) <= 17:
+                for ln in HELP:
+                    sys.stdout.write(ln + "\n")
+            else:
+                paginate_lines("HELP LIST", HELP)
 
         elif raw == "led 1":
             led.value(1)
@@ -396,31 +457,7 @@ while True:
                             header = fname
                             if len(header) > 36:
                                 header = header[:33] + "..."
-                            total_pages = (len(lines) + 16) // 17
-                            page = 0
-                            drain_stdin()
-                            sys.stdout.write("__run_start__\n__key_start__\n")
-                            render_view_page(header, lines, page, total_pages)
-                            try:
-                                while True:
-                                    ch = sys.stdin.read(1)
-                                    if not ch or ch == "\x03":
-                                        break
-                                    cmd = ch.lower()
-                                    if cmd == "q":
-                                        sys.stdout.write("__clear__\n")
-                                        break
-                                    elif cmd == "n":
-                                        if page + 1 < total_pages:
-                                            page += 1
-                                            render_view_page(header, lines, page, total_pages)
-                                    elif cmd == "b":
-                                        if page > 0:
-                                            page -= 1
-                                            render_view_page(header, lines, page, total_pages)
-                            except KeyboardInterrupt:
-                                pass
-                            sys.stdout.write("__key_end__\n__run_end__\n")
+                            paginate_lines(header, lines)
                         lines = None
                         gc.collect()
                     except UnicodeError:
