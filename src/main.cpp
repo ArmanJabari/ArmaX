@@ -321,10 +321,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             std::string dropped = g_DroppedFilePath;
             g_DroppedFilePath.clear();
             bool uploadReady = fileUpload.HasPendingDrop() ||
-                               currentLine == "UPLOAD" || currentLine == "UPLOAD ";
+                               _stricmp(currentLine.c_str(), "upload") == 0 ||
+                               _stricmp(currentLine.c_str(), "upload ") == 0;
             if (hSerial != INVALID_HANDLE_VALUE && !fileUpload.IsUploading() && !scriptRunning && !singleKeyMode && uploadReady) {
+                bool upperPrefix = !currentLine.empty() && currentLine[0] == 'U';
                 std::string uploadCmd;
-                if (fileUpload.StageFile(dropped.c_str(), uploadCmd)) {
+                if (fileUpload.StageFile(dropped.c_str(), uploadCmd, upperPrefix)) {
                     cmdHistory.ResetBrowse();
                     currentLine = uploadCmd;
                     cursorPos = currentLine.length();
@@ -450,7 +452,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 } else {
                     for (int i = 0; i < io.InputQueueCharacters.Size; i++) {
                         unsigned int c = io.InputQueueCharacters[i];
-                        if (c >= 'a' && c <= 'z') c -= 32;
                         if (c >= 0x20 && c <= 0x7E) {
                             char ch = (char)c;
                             DWORD bytesWritten = 0;
@@ -486,7 +487,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                         while (*clipText) {
                             char c = *clipText++;
                             if (c == '\r' || c == '\n') break;
-                            if (c >= 'a' && c <= 'z') c -= 32;
                             if (c >= 0x20 && c <= 0x7E) {
                                 currentLine.insert(cursorPos, 1, c);
                                 cursorPos++;
@@ -497,7 +497,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
                 for (int i = 0; i < io.InputQueueCharacters.Size; i++) {
                     unsigned int c = io.InputQueueCharacters[i];
-                    if (c >= 'a' && c <= 'z') c -= 32;
                     if (c >= 0x20 && c <= 0x7E) {
                         currentLine.insert(cursorPos, 1, (char)c);
                         cursorPos++;

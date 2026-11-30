@@ -29,7 +29,7 @@ CTRL_TOKENS = (
 )
 
 def get_short_path():
-    cwd = os.getcwd().upper()
+    cwd = os.getcwd()
     if cwd == "/":
         return "ROOT:/"
     parts = [p for p in cwd.split("/") if p]
@@ -38,21 +38,21 @@ def get_short_path():
     return "ROOT:/.../" + parts[-2] + "/" + parts[-1]
 
 def is_protected(name):
-    return name.rstrip("/").split("/")[-1].lower() in PROTECTED
+    return name.rstrip("/").split("/")[-1] in PROTECTED
 
 def drain_stdin():
     while poller.poll(0):
         sys.stdin.read(1)
 
 def format_entry(entry):
-    full_name = entry[0].upper()
+    full_name = entry[0]
     if entry[1] == 0x4000:
         tag = "[DIR]"
         name = full_name
     else:
         if "." in full_name and not full_name.startswith("."):
             name, ext = full_name.rsplit(".", 1)
-            tag = f"[{ext[:4]}]"
+            tag = f"[{ext[:4].upper()}]"
         else:
             name = full_name
             tag = "[FILE]"
@@ -241,7 +241,7 @@ while True:
             sys.stdout.write(f"{total // 3600:02d}:{(total // 60) % 60:02d}:{total % 60:02d}\n")
 
         elif raw.startswith("cd "):
-            parts = raw.split(None, 1)
+            parts = line.split(None, 1)
             if len(parts) < 2 or not parts[1].strip():
                 sys.stdout.write("MISSING_PATH\n")
             else:
@@ -290,14 +290,14 @@ while True:
                 sys.stdout.write("__key_end__\n__run_end__\n")
 
         elif raw.startswith("mk -f ") or raw.startswith("mk -d "):
-            parts = raw.split()
+            parts = line.split()
             if len(parts) < 3:
                 sys.stdout.write("MISSING_NAME\n")
             else:
-                mode = parts[1]
+                mode = parts[1].lower()
                 for name in parts[2:]:
                     if len(name) > 20 or is_protected(name):
-                        sys.stdout.write(f"MK_FAILED: {name.upper()}\n")
+                        sys.stdout.write(f"MK_FAILED: {name}\n")
                     else:
                         try:
                             if mode == "-f":
@@ -305,17 +305,17 @@ while True:
                             else:
                                 os.mkdir(name)
                         except Exception:
-                            sys.stdout.write(f"MK_FAILED: {name.upper()}\n")
+                            sys.stdout.write(f"MK_FAILED: {name}\n")
 
         elif raw.startswith("rm -f ") or raw.startswith("rm -d "):
-            parts = raw.split()
+            parts = line.split()
             if len(parts) < 3:
                 sys.stdout.write("MISSING_NAME\n")
             else:
-                mode = parts[1]
+                mode = parts[1].lower()
                 for name in parts[2:]:
                     if is_protected(name):
-                        sys.stdout.write(f"RM_FAILED: {name.upper()}\n")
+                        sys.stdout.write(f"RM_FAILED: {name}\n")
                         continue
                     try:
                         if mode == "-f":
@@ -323,10 +323,10 @@ while True:
                         else:
                             os.rmdir(name)
                     except Exception:
-                        sys.stdout.write(f"RM_FAILED: {name.upper()}\n")
+                        sys.stdout.write(f"RM_FAILED: {name}\n")
 
         elif raw.startswith("write "):
-            parts = raw.split(None, 2)
+            parts = line.split(None, 2)
             if len(parts) < 3 or not parts[1].strip():
                 sys.stdout.write("INVALID_ARGS\n")
             else:
@@ -350,7 +350,7 @@ while True:
                 req_name = parts[1].strip()
                 fname = None
                 for entry in os.ilistdir():
-                    if not (entry[1] & 0x4000) and entry[0].lower() == req_name.lower():
+                    if not (entry[1] & 0x4000) and entry[0] == req_name:
                         fname = entry[0]
                         break
                 if fname is None:
@@ -368,7 +368,7 @@ while True:
                             for ln in lines:
                                 sys.stdout.write(ln + "\n")
                         else:
-                            header = fname.upper()
+                            header = fname
                             if len(header) > 36:
                                 header = header[:33] + "..."
                             total_pages = (len(lines) + 16) // 17
@@ -414,7 +414,7 @@ while True:
                 req_name = parts[1].strip()
                 fname = None
                 for entry in os.ilistdir():
-                    if not (entry[1] & 0x4000) and entry[0].lower() == req_name.lower():
+                    if not (entry[1] & 0x4000) and entry[0] == req_name:
                         fname = entry[0]
                         break
                 if fname is None:

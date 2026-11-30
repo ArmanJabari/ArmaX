@@ -47,7 +47,6 @@ public:
         staged = false;
         localPath.clear();
         fileName.clear();
-        upperCommand.clear();
         fileSize = 0;
     }
 
@@ -61,14 +60,17 @@ public:
 
     bool MatchesCommand(const std::string& line) const {
         std::lock_guard<std::mutex> lock(mtx);
-        return pendingDrop.load() && !upperCommand.empty() && line == upperCommand;
+        if (!pendingDrop.load() || fileName.empty() || line.size() != 7 + fileName.size())
+            return false;
+        return _strnicmp(line.c_str(), "upload ", 7) == 0 &&
+               line.compare(7, fileName.size(), fileName) == 0;
     }
 
     Event PollEvent() {
         return pendingEvent.exchange(Event::None);
     }
 
-    bool StageFile(const char* path, std::string& outCommandLine) {
+    bool StageFile(const char* path, std::string& outCommandLine, bool upperPrefix = false) {
         if (!path || IsUploading())
             return false;
 
@@ -91,21 +93,14 @@ public:
         uint64_t sizeVal = static_cast<uint64_t>(sz);
         f.close();
 
-        std::string upperName = name;
-        for (char& c : upperName) {
-            if (c >= 'a' && c <= 'z')
-                c = static_cast<char>(c - 32);
-        }
-
         {
             std::lock_guard<std::mutex> lock(mtx);
             localPath = full;
             fileName = name;
-            upperCommand = "UPLOAD " + upperName;
             fileSize = sizeVal;
             staged = true;
             pendingDrop.store(true);
-            outCommandLine = upperCommand;
+            outCommandLine = std::string(upperPrefix ? "UPLOAD " : "upload ") + name;
         }
 
         return true;
@@ -152,7 +147,6 @@ private:
     bool staged;
     std::string localPath;
     std::string fileName;
-    std::string upperCommand;
     uint64_t fileSize;
 
     static void SetBlockingTimeouts(HANDLE hSerial, bool blocking) {
