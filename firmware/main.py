@@ -56,7 +56,7 @@ def get_next_filename(name):
         ext = ""
     n = 2
     while True:
-        candidate = f"{base} ({n}){ext}"
+        candidate = f"{base}({n}){ext}"
         if not file_exists(candidate):
             return candidate
         n += 1
