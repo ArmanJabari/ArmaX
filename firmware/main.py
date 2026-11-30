@@ -40,6 +40,27 @@ def get_short_path():
 def is_protected(name):
     return name.rstrip("/").split("/")[-1] in PROTECTED
 
+def file_exists(name):
+    try:
+        os.stat(name)
+        return True
+    except OSError:
+        return False
+
+def get_next_filename(name):
+    if "." in name and not name.startswith("."):
+        base, ext = name.rsplit(".", 1)
+        ext = "." + ext
+    else:
+        base = name
+        ext = ""
+    n = 2
+    while True:
+        candidate = f"{base} ({n}){ext}"
+        if not file_exists(candidate):
+            return candidate
+        n += 1
+
 def drain_stdin():
     while poller.poll(0):
         sys.stdin.read(1)
@@ -301,7 +322,11 @@ while True:
                     else:
                         try:
                             if mode == "-f":
-                                open(name, "w").close()
+                                target = name
+                                if file_exists(name):
+                                    if not confirm_prompt(f"{name} EXISTS. REPLACE? Y/N"):
+                                        target = get_next_filename(name)
+                                open(target, "w").close()
                             else:
                                 os.mkdir(name)
                         except Exception:
