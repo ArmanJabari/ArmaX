@@ -39,6 +39,90 @@ struct Row {
     bool uploading;
 };
 
+static char ToLowerAscii(char c) {
+    return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+}
+
+static char ToUpperAscii(char c) {
+    return (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
+}
+
+static bool IsAllUpperInput(const std::string& s) {
+    bool hasUpper = false;
+    bool hasLower = false;
+    for (char c : s) {
+        if (c >= 'A' && c <= 'Z') hasUpper = true;
+        if (c >= 'a' && c <= 'z') hasLower = true;
+    }
+    return hasUpper && !hasLower;
+}
+
+static std::vector<std::string> GetCommandMatches(const std::string& prefix) {
+    static const char* const COMMANDS[] = {
+        "led 0",
+        "led 1",
+        "cpu -t",
+        "cpu -f",
+        "ram -f",
+        "ram -a",
+        "ram -t",
+        "disk -f",
+        "disk -a",
+        "disk -t",
+        "uptime",
+        "cd ",
+        "ls",
+        "mk -f ",
+        "mk -d ",
+        "rm -f ",
+        "rm -d ",
+        "write ",
+        "view ",
+        "run ",
+        "upload",
+        "clear",
+        "sys -u",
+        "help"
+    };
+
+    std::vector<std::string> matches;
+    if (prefix.empty())
+        return matches;
+
+    std::string lowerPrefix;
+    lowerPrefix.reserve(prefix.size());
+    for (char c : prefix)
+        lowerPrefix.push_back(ToLowerAscii(c));
+
+    bool upperMode = IsAllUpperInput(prefix);
+
+    for (const char* cmd : COMMANDS) {
+        std::string cand(cmd);
+        if (cand.size() >= lowerPrefix.size() &&
+            cand.compare(0, lowerPrefix.size(), lowerPrefix) == 0) {
+            if (upperMode) {
+                for (char& ch : cand)
+                    ch = ToUpperAscii(ch);
+            }
+            matches.push_back(cand);
+        }
+    }
+    return matches;
+}
+
+static std::string LongestCommonPrefix(const std::vector<std::string>& items) {
+    if (items.empty())
+        return "";
+    std::string lcp = items[0];
+    for (size_t i = 1; i < items.size(); i++) {
+        size_t j = 0;
+        while (j < lcp.size() && j < items[i].size() && lcp[j] == items[i][j])
+            j++;
+        lcp.resize(j);
+    }
+    return lcp;
+}
+
 static int GetInitialScale() {
     HDC hdc = GetDC(NULL);
     int dpi = 96;
@@ -236,6 +320,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     size_t cursorPos = 0;
     std::string incomingBuffer = "";
 
+    bool tabActive = false;
+    std::string tabBase = "";
+    int tabIndex = -1;
+    auto resetTab = [&]() {
+        tabActive = false;
+        tabBase.clear();
+        tabIndex = -1;
+    };
+
     std::string connectedPort = "";
     HANDLE hSerial = INVALID_HANDLE_VALUE;
     FileUpload fileUpload;
@@ -252,6 +345,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     auto disconnect = [&]() {
         fileUpload.Reset();
+        resetTab();
         scriptRunning = false;
         singleKeyMode = false;
         if (hSerial != INVALID_HANDLE_VALUE) {
@@ -328,6 +422,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 std::string uploadCmd;
                 if (fileUpload.StageFile(dropped.c_str(), uploadCmd, upperPrefix)) {
                     cmdHistory.ResetBrowse();
+                    resetTab();
                     currentLine = uploadCmd;
                     cursorPos = currentLine.length();
                 }
@@ -342,6 +437,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 pendingSerial = INVALID_HANDLE_VALUE;
                 pendingPort.clear();
                 fileUpload.Reset();
+                resetTab();
                 scriptRunning = false;
                 singleKeyMode = false;
                 history.clear();
@@ -382,11 +478,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                                 history.clear();
                             } else if (line == "__run_start__") {
                                 scriptRunning = true;
+                                resetTab();
                             } else if (line == "__run_end__") {
                                 scriptRunning = false;
                                 singleKeyMode = false;
                             } else if (line == "__key_start__") {
                                 singleKeyMode = true;
+                                resetTab();
                                 currentLine.clear();
                                 cursorPos = 0;
                             } else if (line == "__key_end__") {
@@ -474,6 +572,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                     incomingBuffer.clear();
                     currentLine.clear();
                     cursorPos = 0;
+                    resetTab();
                     const char ctrlC = '\x03';
                     DWORD bytesWritten = 0;
                     if (!WriteFile(hSerial, &ctrlC, 1, &bytesWritten, NULL)) {
@@ -490,6 +589,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                             if (c >= 0x20 && c <= 0x7E) {
                                 currentLine.insert(cursorPos, 1, c);
                                 cursorPos++;
+                                resetTab();
                             }
                         }
                     }
@@ -500,25 +600,70 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                     if (c >= 0x20 && c <= 0x7E) {
                         currentLine.insert(cursorPos, 1, (char)c);
                         cursorPos++;
+                        resetTab();
+                    }
+                }
+
+                if (!scriptRunning && !fileUpload.HasPendingDrop() && ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
+                    if (!tabActive) {
+                        if (!currentLine.empty() && cursorPos == currentLine.length()) {
+                            std::vector<std::string> matches = GetCommandMatches(currentLine);
+                            if (matches.size() == 1) {
+                                currentLine = matches[0];
+                                cursorPos = currentLine.length();
+                            } else if (matches.size() > 1) {
+                                std::string lcp = LongestCommonPrefix(matches);
+                                if (lcp.length() > currentLine.length()) {
+                                    currentLine = lcp;
+                                    cursorPos = currentLine.length();
+                                    tabBase = lcp;
+                                    tabIndex = -1;
+                                    tabActive = true;
+                                } else {
+                                    tabBase = currentLine;
+                                    tabIndex = io.KeyShift ? (int)matches.size() - 1 : 0;
+                                    currentLine = matches[tabIndex];
+                                    cursorPos = currentLine.length();
+                                    tabActive = true;
+                                }
+                            }
+                        }
+                    } else {
+                        std::vector<std::string> matches = GetCommandMatches(tabBase);
+                        if (!matches.empty()) {
+                            if (io.KeyShift) {
+                                tabIndex = (tabIndex <= 0) ? (int)matches.size() - 1 : tabIndex - 1;
+                            } else {
+                                tabIndex = (tabIndex < 0) ? 0 : (tabIndex + 1) % (int)matches.size();
+                            }
+                            currentLine = matches[tabIndex];
+                            cursorPos = currentLine.length();
+                        } else {
+                            resetTab();
+                        }
                     }
                 }
 
                 if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
                     if (cursorPos > 0)
                         cursorPos--;
+                    resetTab();
                 }
 
                 if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
                     if (cursorPos < currentLine.length())
                         cursorPos++;
+                    resetTab();
                 }
 
                 if (ImGui::IsKeyPressed(ImGuiKey_Home)) {
                     cursorPos = 0;
+                    resetTab();
                 }
 
                 if (ImGui::IsKeyPressed(ImGuiKey_End)) {
                     cursorPos = currentLine.length();
+                    resetTab();
                 }
 
                 if (!scriptRunning && ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
@@ -526,6 +671,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                     if (cmdHistory.Prev(currentLine, recalled)) {
                         currentLine = recalled;
                         cursorPos = currentLine.length();
+                        resetTab();
                     }
                 }
 
@@ -534,24 +680,28 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                     if (cmdHistory.Next(currentLine, recalled)) {
                         currentLine = recalled;
                         cursorPos = currentLine.length();
+                        resetTab();
                     }
                 }
 
                 if (ImGui::IsKeyPressed(ImGuiKey_Backspace) && cursorPos > 0) {
                     currentLine.erase(cursorPos - 1, 1);
                     cursorPos--;
+                    resetTab();
                 }
 
                 if (!scriptRunning && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
                     if (fileUpload.HasPendingDrop())
                         fileUpload.Reset();
                     cmdHistory.ResetBrowse();
+                    resetTab();
                     currentLine.clear();
                     cursorPos = 0;
                 }
 
                 if (ImGui::IsKeyPressed(ImGuiKey_Enter)) {
                     cmdHistory.ResetBrowse();
+                    resetTab();
                     if (scriptRunning) {
                         std::string fullLine = incomingBuffer + currentLine;
                         history.push_back(fullLine);
