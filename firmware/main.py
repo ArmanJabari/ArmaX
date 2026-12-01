@@ -568,3 +568,6 @@ while True:
                 sys.stdout.write("UPDATING\n")
                 time.sleep_ms(50)
                 machine.reset()
+
+        else:
+            sys.stdout.write("UNKNOWN_COMMAND\n")
