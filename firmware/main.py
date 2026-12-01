@@ -41,7 +41,10 @@ HELP = (
     "disk -t         Total Disk",
     "uptime          Time Since Boot",
     "cd <path>       Change Dir",
-    "ls              List Files",
+    "ls              List All",
+    "ls -d           List Dirs",
+    "ls -f           List Files",
+    "ls -f <ext>     List By Ext",
     "mk -f <n..>     Make File",
     "mk -d <n..>     Make Dir",
     "rm -f <n..>     Remove File",
@@ -334,8 +337,35 @@ while True:
                 except Exception:
                     sys.stdout.write("INVALID_PATH\n")
 
-        elif raw == "ls":
-            entries = [e for e in os.ilistdir() if not is_protected(e[0])]
+        elif raw == "ls" or raw.startswith("ls "):
+            parts = raw.split()
+            if len(parts) == 1:
+                entries = [e for e in os.ilistdir() if not is_protected(e[0])]
+            elif len(parts) == 2 and parts[1] == "-d":
+                entries = [e for e in os.ilistdir() if not is_protected(e[0]) and e[1] == 0x4000]
+            elif len(parts) == 2 and parts[1] == "-f":
+                entries = [e for e in os.ilistdir() if not is_protected(e[0]) and e[1] != 0x4000]
+            elif len(parts) == 3 and parts[1] == "-f":
+                ext = parts[2].lstrip(".")
+                if not ext:
+                    entries = [
+                        e for e in os.ilistdir()
+                        if not is_protected(e[0])
+                        and e[1] != 0x4000
+                        and ("." not in e[0] or e[0].startswith("."))
+                    ]
+                else:
+                    suffix = "." + ext
+                    entries = [
+                        e for e in os.ilistdir()
+                        if not is_protected(e[0])
+                        and e[1] != 0x4000
+                        and e[0].lower().endswith(suffix)
+                    ]
+            else:
+                sys.stdout.write("UNKNOWN_COMMAND\n")
+                continue
+
             entries.sort(key=lambda e: (0 if e[1] == 0x4000 else 1, e[0].lower()))
             if not entries:
                 sys.stdout.write(get_short_path() + "\n")
