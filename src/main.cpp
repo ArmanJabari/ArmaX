@@ -313,7 +313,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     const size_t COLS = 36;
     const size_t MAXROWS = 19;
-    const size_t MAXHISTORY = 200;
+    const size_t MAXHISTORY = 256;
+    const size_t SCROLL_STEP = 1;
+    size_t scrollOffset = 0;
 
     std::vector<std::string> history;
     std::string currentLine = "";
@@ -348,6 +350,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         resetTab();
         scriptRunning = false;
         singleKeyMode = false;
+        scrollOffset = 0;
         if (hSerial != INVALID_HANDLE_VALUE) {
             CloseHandle(hSerial);
             hSerial = INVALID_HANDLE_VALUE;
@@ -441,6 +444,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 scriptRunning = false;
                 singleKeyMode = false;
                 history.clear();
+                scrollOffset = 0;
                 currentLine.clear();
                 cursorPos = 0;
                 incomingBuffer.clear();
@@ -463,6 +467,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                     if (!ok) {
                         disconnect();
                     } else if (bytesRead > 0) {
+                        scrollOffset = 0;
                         chunk[bytesRead] = '\0';
                         incomingBuffer.append(chunk, bytesRead);
 
@@ -530,6 +535,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         }
 
         if (hSerial != INVALID_HANDLE_VALUE) {
+            if (ImGui::IsKeyPressed(ImGuiKey_PageUp))
+                scrollOffset += SCROLL_STEP;
+            if (ImGui::IsKeyPressed(ImGuiKey_PageDown))
+                scrollOffset = scrollOffset > SCROLL_STEP ? scrollOffset - SCROLL_STEP : 0;
+
+            if (ImGui::IsKeyPressed(ImGuiKey_Enter))
+                scrollOffset = 0;
+
             if (fileUpload.IsUploading()) {
                 io.InputQueueCharacters.resize(0);
             } else if (singleKeyMode) {
@@ -815,12 +828,27 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                     }
                 }
 
-                size_t startRow = rows.size() > MAXROWS ? rows.size() - MAXROWS : 0;
+                size_t histCount = inputStartRow;
+                size_t activeCount = rows.size() - inputStartRow;
+                size_t visibleHist = MAXROWS > activeCount ? MAXROWS - activeCount : 0;
+                size_t maxScroll = histCount > visibleHist ? histCount - visibleHist : 0;
+                if (scrollOffset > maxScroll)
+                    scrollOffset = maxScroll;
+
+                size_t histEnd = histCount - scrollOffset;
+                size_t histBegin = histEnd > visibleHist ? histEnd - visibleHist : 0;
+                size_t activeBegin = activeCount > MAXROWS ? rows.size() - MAXROWS : inputStartRow;
+
+                std::vector<size_t> visibleRows;
+                for (size_t i = histBegin; i < histEnd; i++)
+                    visibleRows.push_back(i);
+                for (size_t i = activeBegin; i < rows.size(); i++)
+                    visibleRows.push_back(i);
                 size_t cursorRowIndex = inputStartRow + (visualCursorPos / COLS);
                 size_t cursorCol = visualCursorPos % COLS;
 
                 float yOffset = 0.0f;
-                for (size_t i = startRow; i < rows.size(); i++) {
+                for (size_t i : visibleRows) {
                     if (rows[i].uploading) {
                         Font8x8::Draw(dl, ImVec2(o.x, o.y + yOffset), "UPLOADING ", scale, white);
                         Font8x8::DrawSpinner(dl, ImVec2(o.x + 80.0f * scale, o.y + yOffset), scale, white, 6.0f);
