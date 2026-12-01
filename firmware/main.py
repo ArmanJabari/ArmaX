@@ -205,6 +205,56 @@ def confirm_prompt(msg):
         sys.stdout.write("__key_end__\n")
     return result
 
+def is_unsafe_target(name):
+    n = name.rstrip("/") or "/"
+    if n == "/" or n.split("/")[-1] in (".", ".."):
+        return True
+    cwd = os.getcwd()
+    target = n if n.startswith("/") else cwd.rstrip("/") + "/" + n
+    return cwd == target or cwd.startswith(target + "/")
+
+def tree_has_protected(path):
+    for entry in list(os.ilistdir(path)):
+        if is_protected(entry[0]):
+            return True
+        if entry[1] == 0x4000 and tree_has_protected(path.rstrip("/") + "/" + entry[0]):
+            return True
+    return False
+
+def remove_tree(path):
+    base = path.rstrip("/")
+    for entry in list(os.ilistdir(path)):
+        full = base + "/" + entry[0]
+        if entry[1] == 0x4000:
+            remove_tree(full)
+        else:
+            os.remove(full)
+    os.rmdir(path)
+
+def remove_dir(name):
+    try:
+        os.rmdir(name)
+        return
+    except OSError:
+        pass
+    try:
+        if not (os.stat(name)[0] & 0x4000) or not os.listdir(name):
+            sys.stdout.write(f"RM_FAILED: {name}\n")
+            return
+    except OSError:
+        sys.stdout.write(f"RM_FAILED: {name}\n")
+        return
+    if is_unsafe_target(name) or tree_has_protected(name):
+        sys.stdout.write(f"RM_FAILED: {name}\n")
+        return
+    if not confirm_prompt(f"{name} NOT EMPTY. DELETE ALL? Y/N"):
+        sys.stdout.write("RM_CANCELED\n")
+        return
+    try:
+        remove_tree(name)
+    except Exception:
+        sys.stdout.write(f"RM_FAILED: {name}\n")
+
 def receive_file(fname, total):
     drain_stdin()
     sys.stdout.write("__send_file__\n")
@@ -437,7 +487,7 @@ while True:
                         if mode == "-f":
                             os.remove(name)
                         else:
-                            os.rmdir(name)
+                            remove_dir(name)
                     except Exception:
                         sys.stdout.write(f"RM_FAILED: {name}\n")
 
