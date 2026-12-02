@@ -22,7 +22,6 @@ public:
     FileUpload()
         : uploading(false),
           stopRequested(false),
-          pendingDrop(false),
           pendingEvent(Event::None),
           staged(false),
           fileSize(0) {}
@@ -42,7 +41,6 @@ public:
     void Reset() {
         Stop();
         std::lock_guard<std::mutex> lock(mtx);
-        pendingDrop.store(false);
         pendingEvent.store(Event::None);
         staged = false;
         localPath.clear();
@@ -54,23 +52,11 @@ public:
         return uploading.load();
     }
 
-    bool HasPendingDrop() const {
-        return pendingDrop.load();
-    }
-
-    bool MatchesCommand(const std::string& line) const {
-        std::lock_guard<std::mutex> lock(mtx);
-        if (!pendingDrop.load() || fileName.empty() || line.size() != 7 + fileName.size())
-            return false;
-        return _strnicmp(line.c_str(), "upload ", 7) == 0 &&
-               line.compare(7, fileName.size(), fileName) == 0;
-    }
-
     Event PollEvent() {
         return pendingEvent.exchange(Event::None);
     }
 
-    bool StageFile(const char* path, std::string& outCommandLine, bool upperPrefix = false) {
+    bool StageFile(const char* path, uint64_t& outSize, std::string& outName) {
         if (!path || IsUploading())
             return false;
 
@@ -99,19 +85,10 @@ public:
             fileName = name;
             fileSize = sizeVal;
             staged = true;
-            pendingDrop.store(true);
-            outCommandLine = std::string(upperPrefix ? "UPLOAD " : "upload ") + name;
         }
 
-        return true;
-    }
-
-    bool ConsumeDropCommand(std::string& outDropCmd) {
-        std::lock_guard<std::mutex> lock(mtx);
-        if (!staged || !pendingDrop.load())
-            return false;
-        pendingDrop.store(false);
-        outDropCmd = "__drop__ " + std::to_string(fileSize) + " " + fileName + "\n";
+        outSize = sizeVal;
+        outName = name;
         return true;
     }
 
@@ -138,7 +115,6 @@ public:
 private:
     std::atomic<bool> uploading;
     std::atomic<bool> stopRequested;
-    std::atomic<bool> pendingDrop;
     std::atomic<Event> pendingEvent;
 
     mutable std::mutex mtx;

@@ -1,10 +1,10 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <d3d9.h>
-#include <string.h>
 #include <dwmapi.h>
+#include <cstdint>
+#include <cstring>
 #include <cmath>
-#include <vector>
 #include <string>
 #include <thread>
 #include <mutex>
@@ -13,19 +13,44 @@
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
+
 #include "imgui.h"
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx9.h"
-#include "font8x8.h"
 #include "FwInstaller.h"
 #include "FileUpload.h"
-#include "History.h"
 
 static const int             BASE_WIDTH = 320;
 static const int             BASE_HEIGHT = 240;
+static const int             FB_ROW_BYTES = 40;
+static const int             FB_SIZE = 9600;
+
+static const uint8_t         PKT_OUT_PREFIX = 0xF1;
+static const uint8_t         PKT_OUT_CHAR = 0x11;
+static const uint8_t         PKT_OUT_KEY = 0x12;
+static const uint8_t         PKT_OUT_DROP = 0x13;
+static const uint8_t         PKT_OUT_SYNC = 0x14;
+
+static const uint8_t         KEY_ENTER = 0x21;
+static const uint8_t         KEY_BACKSPACE = 0x22;
+static const uint8_t         KEY_TAB = 0x23;
+static const uint8_t         KEY_SHIFT_TAB = 0x24;
+static const uint8_t         KEY_LEFT = 0x25;
+static const uint8_t         KEY_RIGHT = 0x26;
+static const uint8_t         KEY_UP = 0x27;
+static const uint8_t         KEY_DOWN = 0x28;
+static const uint8_t         KEY_HOME = 0x29;
+static const uint8_t         KEY_END = 0x2A;
+static const uint8_t         KEY_ESC = 0x2B;
+static const uint8_t         KEY_PGUP = 0x2C;
+static const uint8_t         KEY_PGDN = 0x2D;
+static const uint8_t         KEY_DELETE = 0x2E;
+static const uint8_t         KEY_WHEEL_UP = 0x2F;
+static const uint8_t         KEY_WHEEL_DOWN = 0x30;
 
 static LPDIRECT3D9           g_pD3D = NULL;
 static LPDIRECT3DDEVICE9     g_pd3dDevice = NULL;
+static LPDIRECT3DTEXTURE9    g_DisplayTex = NULL;
 static D3DPRESENT_PARAMETERS g_d3dpp = {};
 static bool                  g_DeviceLost = false;
 static UINT                  g_ResizeWidth = 0, g_ResizeHeight = 0;
@@ -33,94 +58,119 @@ static std::string           g_DroppedFilePath;
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-struct Row {
-    std::string text;
-    bool prompt;
-    bool uploading;
+static const unsigned char SPINNER_FRAMES[4][8] = {
+    { 0xCF, 0xC7, 0xC0, 0x80, 0x01, 0x03, 0xE3, 0xF3 },
+    { 0x3C, 0x18, 0xC3, 0xE7, 0xE7, 0xC3, 0x18, 0x3C },
+    { 0xF3, 0xE3, 0x03, 0x01, 0x80, 0xC0, 0xC7, 0xCF },
+    { 0xE7, 0xC3, 0x81, 0x00, 0x00, 0x81, 0xC3, 0xE7 }
 };
 
-static char ToLowerAscii(char c) {
-    return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
-}
+static const unsigned char* StatusGlyph(char c) {
+    static const unsigned char G_SPACE[8] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    static const unsigned char G_A[8]     = { 0x38, 0x6C, 0xC6, 0xC6, 0xFE, 0xC6, 0xC6, 0x00 };
+    static const unsigned char G_D[8]     = { 0xF8, 0x6C, 0x66, 0x66, 0x66, 0x6C, 0xF8, 0x00 };
+    static const unsigned char G_E[8]     = { 0xFE, 0x62, 0x68, 0x78, 0x68, 0x62, 0xFE, 0x00 };
+    static const unsigned char G_F[8]     = { 0xFE, 0x62, 0x68, 0x78, 0x68, 0x60, 0xF0, 0x00 };
+    static const unsigned char G_G[8]     = { 0x3C, 0x66, 0xC0, 0xC0, 0xCE, 0x66, 0x3E, 0x00 };
+    static const unsigned char G_I[8]     = { 0x3C, 0x18, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00 };
+    static const unsigned char G_L[8]     = { 0xF0, 0x60, 0x60, 0x60, 0x62, 0x66, 0xFE, 0x00 };
+    static const unsigned char G_N[8]     = { 0xC6, 0xE6, 0xF6, 0xDE, 0xCE, 0xC6, 0xC6, 0x00 };
+    static const unsigned char G_O[8]     = { 0x38, 0x6C, 0xC6, 0xC6, 0xC6, 0x6C, 0x38, 0x00 };
+    static const unsigned char G_S[8]     = { 0x7C, 0xC6, 0xE0, 0x7C, 0x0E, 0xC6, 0x7C, 0x00 };
+    static const unsigned char G_T[8]     = { 0x7E, 0x5A, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00 };
+    static const unsigned char G_W[8]     = { 0xC6, 0xC6, 0xC6, 0xD6, 0xFE, 0xEE, 0xC6, 0x00 };
 
-static char ToUpperAscii(char c) {
-    return (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
-}
-
-static bool IsAllUpperInput(const std::string& s) {
-    bool hasUpper = false;
-    bool hasLower = false;
-    for (char c : s) {
-        if (c >= 'A' && c <= 'Z') hasUpper = true;
-        if (c >= 'a' && c <= 'z') hasLower = true;
+    switch (c) {
+        case 'A': return G_A;
+        case 'D': return G_D;
+        case 'E': return G_E;
+        case 'F': return G_F;
+        case 'G': return G_G;
+        case 'I': return G_I;
+        case 'L': return G_L;
+        case 'N': return G_N;
+        case 'O': return G_O;
+        case 'S': return G_S;
+        case 'T': return G_T;
+        case 'W': return G_W;
+        default:  return G_SPACE;
     }
-    return hasUpper && !hasLower;
 }
 
-static std::vector<std::string> GetCommandMatches(const std::string& prefix) {
-    static const char* const COMMANDS[] = {
-        "led 0",
-        "led 1",
-        "cpu -t",
-        "cpu -f",
-        "ram -f",
-        "ram -a",
-        "ram -t",
-        "disk -f",
-        "disk -a",
-        "disk -t",
-        "uptime",
-        "cd ",
-        "ls",
-        "mk -f ",
-        "mk -d ",
-        "rm -f ",
-        "rm -d ",
-        "write ",
-        "view ",
-        "run ",
-        "upload",
-        "clear",
-        "sys -u",
-        "help"
-    };
-
-    std::vector<std::string> matches;
-    if (prefix.empty())
-        return matches;
-
-    std::string lowerPrefix;
-    lowerPrefix.reserve(prefix.size());
-    for (char c : prefix)
-        lowerPrefix.push_back(ToLowerAscii(c));
-
-    bool upperMode = IsAllUpperInput(prefix);
-
-    for (const char* cmd : COMMANDS) {
-        std::string cand(cmd);
-        if (cand.size() >= lowerPrefix.size() &&
-            cand.compare(0, lowerPrefix.size(), lowerPrefix) == 0) {
-            if (upperMode) {
-                for (char& ch : cand)
-                    ch = ToUpperAscii(ch);
+static void DrawGlyph8x8(ImDrawList* dl, ImVec2 pos, const unsigned char* g, float scale, ImU32 col) {
+    for (int y = 0; y < 8; y++) {
+        for (int x = 0; x < 8; x++) {
+            if (g[y] & (0x80 >> x)) {
+                ImVec2 p0(floorf(pos.x + x * scale), floorf(pos.y + y * scale));
+                ImVec2 p1(floorf(pos.x + (x + 1) * scale), floorf(pos.y + (y + 1) * scale));
+                dl->AddRectFilled(p0, p1, col);
             }
-            matches.push_back(cand);
         }
     }
-    return matches;
 }
 
-static std::string LongestCommonPrefix(const std::vector<std::string>& items) {
-    if (items.empty())
-        return "";
-    std::string lcp = items[0];
-    for (size_t i = 1; i < items.size(); i++) {
-        size_t j = 0;
-        while (j < lcp.size() && j < items[i].size() && lcp[j] == items[i][j])
-            j++;
-        lcp.resize(j);
+static void DrawStatusText(ImDrawList* dl, ImVec2 pos, const char* text, float scale, ImU32 col) {
+    for (int i = 0; text[i]; i++) {
+        DrawGlyph8x8(dl, ImVec2(pos.x + i * 8.0f * scale, pos.y), StatusGlyph(text[i]), scale, col);
     }
-    return lcp;
+}
+
+static void DrawSpinner(ImDrawList* dl, ImVec2 pos, float scale, ImU32 col, float speed = 6.0f) {
+    int frameIndex = (int)(ImGui::GetTime() * speed) % 4;
+    DrawGlyph8x8(dl, pos, SPINNER_FRAMES[frameIndex], scale, col);
+}
+
+static void SetPointSamplerCallback(const ImDrawList*, const ImDrawCmd*) {
+    if (g_pd3dDevice) {
+        g_pd3dDevice->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+        g_pd3dDevice->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+        g_pd3dDevice->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    }
+}
+
+static bool CreateDisplayTexture() {
+    if (g_DisplayTex) {
+        g_DisplayTex->Release();
+        g_DisplayTex = NULL;
+    }
+    if (!g_pd3dDevice)
+        return false;
+    HRESULT hr = g_pd3dDevice->CreateTexture(
+        BASE_WIDTH, BASE_HEIGHT, 1, D3DUSAGE_DYNAMIC,
+        D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_DisplayTex, NULL
+    );
+    return SUCCEEDED(hr) && g_DisplayTex != NULL;
+}
+
+static void UpdateDisplayTexture(const uint8_t* fb) {
+    if (!g_DisplayTex)
+        return;
+    D3DLOCKED_RECT lr;
+    if (FAILED(g_DisplayTex->LockRect(0, &lr, NULL, D3DLOCK_DISCARD)))
+        return;
+
+    const uint32_t colOff = D3DCOLOR_ARGB(255, 15, 15, 15);
+    const uint32_t colOn  = D3DCOLOR_ARGB(255, 255, 255, 255);
+
+    uint8_t* dstBase = reinterpret_cast<uint8_t*>(lr.pBits);
+    for (int y = 0; y < BASE_HEIGHT; y++) {
+        uint32_t* dstRow = reinterpret_cast<uint32_t*>(dstBase + y * lr.Pitch);
+        const uint8_t* srcRow = fb + y * FB_ROW_BYTES;
+        for (int b = 0; b < FB_ROW_BYTES; b++) {
+            uint8_t byteVal = srcRow[b];
+            int xBase = b << 3;
+            dstRow[xBase + 0] = (byteVal & 0x80) ? colOn : colOff;
+            dstRow[xBase + 1] = (byteVal & 0x40) ? colOn : colOff;
+            dstRow[xBase + 2] = (byteVal & 0x20) ? colOn : colOff;
+            dstRow[xBase + 3] = (byteVal & 0x10) ? colOn : colOff;
+            dstRow[xBase + 4] = (byteVal & 0x08) ? colOn : colOff;
+            dstRow[xBase + 5] = (byteVal & 0x04) ? colOn : colOff;
+            dstRow[xBase + 6] = (byteVal & 0x02) ? colOn : colOff;
+            dstRow[xBase + 7] = (byteVal & 0x01) ? colOn : colOff;
+        }
+    }
+
+    g_DisplayTex->UnlockRect(0);
 }
 
 static int GetInitialScale() {
@@ -181,11 +231,13 @@ static bool CreateDevice(HWND hwnd, UINT width, UINT height) {
     g_d3dpp.PresentationInterval = D3DPRESENT_INTERVAL_ONE;
 
     if (g_pD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd,
-                             D3DCREATE_HARDWARE_VERTEXPROCESSING, &g_d3dpp, &g_pd3dDevice) >= 0)
-        return true;
+                             D3DCREATE_HARDWARE_VERTEXPROCESSING, &g_d3dpp, &g_pd3dDevice) >= 0) {
+        return CreateDisplayTexture();
+    }
     if (g_pD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd,
-                             D3DCREATE_SOFTWARE_VERTEXPROCESSING, &g_d3dpp, &g_pd3dDevice) >= 0)
-        return true;
+                             D3DCREATE_SOFTWARE_VERTEXPROCESSING, &g_d3dpp, &g_pd3dDevice) >= 0) {
+        return CreateDisplayTexture();
+    }
 
     g_pD3D->Release();
     g_pD3D = NULL;
@@ -193,17 +245,22 @@ static bool CreateDevice(HWND hwnd, UINT width, UINT height) {
 }
 
 static void CleanupDevice() {
+    if (g_DisplayTex) { g_DisplayTex->Release(); g_DisplayTex = NULL; }
     if (g_pd3dDevice) { g_pd3dDevice->Release(); g_pd3dDevice = NULL; }
     if (g_pD3D)       { g_pD3D->Release();       g_pD3D = NULL; }
 }
 
 static bool ResetDevice() {
+    if (g_DisplayTex) {
+        g_DisplayTex->Release();
+        g_DisplayTex = NULL;
+    }
     ImGui_ImplDX9_InvalidateDeviceObjects();
     HRESULT hr = g_pd3dDevice->Reset(&g_d3dpp);
     if (FAILED(hr))
         return false;
     ImGui_ImplDX9_CreateDeviceObjects();
-    return true;
+    return CreateDisplayTexture();
 }
 
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -238,6 +295,17 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     return DefWindowProc(hWnd, msg, wParam, lParam);
 }
+
+enum class RxState {
+    WaitMagic1,
+    WaitMagic2,
+    WaitCmd,
+    DirtyCount,
+    DirtyRowIndex,
+    DirtyRowData,
+    FullFrameData,
+    UploadPos
+};
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
     ImGui_ImplWin32_EnableDpiAwareness();
@@ -311,32 +379,21 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     const D3DCOLOR clear_col = D3DCOLOR_RGBA(15, 15, 15, 255);
 
-    const size_t COLS = 36;
-    const size_t MAXROWS = 19;
-    const size_t MAXHISTORY = 256;
-    const size_t SCROLL_STEP = 1;
-    size_t scrollOffset = 0;
+    uint8_t framebuffer[FB_SIZE];
+    memset(framebuffer, 0, sizeof(framebuffer));
+    bool fbDirty = true;
 
-    std::vector<std::string> history;
-    std::string currentLine = "";
-    size_t cursorPos = 0;
-    std::string incomingBuffer = "";
-
-    bool tabActive = false;
-    std::string tabBase = "";
-    int tabIndex = -1;
-    auto resetTab = [&]() {
-        tabActive = false;
-        tabBase.clear();
-        tabIndex = -1;
-    };
+    RxState rxState = RxState::WaitMagic1;
+    int rxDirtyLeft = 0;
+    int rxRowIndex = 0;
+    int rxBytePos = 0;
+    uint8_t rxUploadBuf[3] = { 0, 0, 0 };
+    int uploadSpinnerX = 88;
+    int uploadSpinnerY = 8;
 
     std::string connectedPort = "";
     HANDLE hSerial = INVALID_HANDLE_VALUE;
     FileUpload fileUpload;
-    CmdHistory cmdHistory;
-    bool scriptRunning = false;
-    bool singleKeyMode = false;
 
     std::atomic<bool> stopWorker(false);
     std::atomic<bool> scanRequested(true);
@@ -345,18 +402,40 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     HANDLE pendingSerial = INVALID_HANDLE_VALUE;
     std::string pendingPort = "";
 
+    auto resetRx = [&]() {
+        rxState = RxState::WaitMagic1;
+        rxDirtyLeft = 0;
+        rxRowIndex = 0;
+        rxBytePos = 0;
+    };
+
     auto disconnect = [&]() {
         fileUpload.Reset();
-        resetTab();
-        scriptRunning = false;
-        singleKeyMode = false;
-        scrollOffset = 0;
+        resetRx();
+        memset(framebuffer, 0, sizeof(framebuffer));
+        fbDirty = true;
         if (hSerial != INVALID_HANDLE_VALUE) {
             CloseHandle(hSerial);
             hSerial = INVALID_HANDLE_VALUE;
         }
         fwStatus.store(FwStatus::Finding);
         scanRequested.store(true);
+    };
+
+    auto sendBytes = [&](const void* data, DWORD len) -> bool {
+        if (hSerial == INVALID_HANDLE_VALUE)
+            return false;
+        DWORD written = 0;
+        if (!WriteFile(hSerial, data, len, &written, NULL)) {
+            disconnect();
+            return false;
+        }
+        return true;
+    };
+
+    auto sendKey = [&](uint8_t code) {
+        uint8_t pkt[3] = { PKT_OUT_PREFIX, PKT_OUT_KEY, code };
+        sendBytes(pkt, 3);
     };
 
     std::thread workerThread([&]() {
@@ -400,6 +479,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                     Sleep(10);
                     continue;
                 }
+                fbDirty = true;
             }
             g_DeviceLost = false;
         }
@@ -412,22 +492,24 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 g_DeviceLost = true;
                 continue;
             }
+            fbDirty = true;
         }
 
         if (!g_DroppedFilePath.empty()) {
             std::string dropped = g_DroppedFilePath;
             g_DroppedFilePath.clear();
-            bool uploadReady = fileUpload.HasPendingDrop() ||
-                               _stricmp(currentLine.c_str(), "upload") == 0 ||
-                               _stricmp(currentLine.c_str(), "upload ") == 0;
-            if (hSerial != INVALID_HANDLE_VALUE && !fileUpload.IsUploading() && !scriptRunning && !singleKeyMode && uploadReady) {
-                bool upperPrefix = !currentLine.empty() && currentLine[0] == 'U';
-                std::string uploadCmd;
-                if (fileUpload.StageFile(dropped.c_str(), uploadCmd, upperPrefix)) {
-                    cmdHistory.ResetBrowse();
-                    resetTab();
-                    currentLine = uploadCmd;
-                    cursorPos = currentLine.length();
+            if (hSerial != INVALID_HANDLE_VALUE && !fileUpload.IsUploading()) {
+                uint64_t fSize = 0;
+                std::string fName;
+                if (fileUpload.StageFile(dropped.c_str(), fSize, fName)) {
+                    std::string pkt;
+                    pkt.push_back((char)PKT_OUT_PREFIX);
+                    pkt.push_back((char)PKT_OUT_DROP);
+                    pkt += std::to_string(fSize);
+                    pkt.push_back(' ');
+                    pkt += fName;
+                    pkt.push_back('\n');
+                    sendBytes(pkt.data(), (DWORD)pkt.size());
                 }
             }
         }
@@ -440,14 +522,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 pendingSerial = INVALID_HANDLE_VALUE;
                 pendingPort.clear();
                 fileUpload.Reset();
-                resetTab();
-                scriptRunning = false;
-                singleKeyMode = false;
-                history.clear();
-                scrollOffset = 0;
-                currentLine.clear();
-                cursorPos = 0;
-                incomingBuffer.clear();
+                resetRx();
+                memset(framebuffer, 0, sizeof(framebuffer));
+                fbDirty = true;
+                uint8_t syncPkt[2] = { PKT_OUT_PREFIX, PKT_OUT_SYNC };
+                sendBytes(syncPkt, 2);
             }
         } else {
             FileUpload::Event upEvent = fileUpload.PollEvent();
@@ -461,56 +540,91 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 if (!ClearCommError(hSerial, &commErrors, &commStat)) {
                     disconnect();
                 } else {
-                    char chunk[128];
-                    DWORD bytesRead = 0;
-                    BOOL ok = ReadFile(hSerial, chunk, sizeof(chunk) - 1, &bytesRead, NULL);
-                    if (!ok) {
-                        disconnect();
-                    } else if (bytesRead > 0) {
-                        scrollOffset = 0;
-                        chunk[bytesRead] = '\0';
-                        incomingBuffer.append(chunk, bytesRead);
+                    uint8_t chunk[1024];
+                    bool uploadStarted = false;
+                    for (int iter = 0; iter < 16 && !uploadStarted; iter++) {
+                        DWORD bytesRead = 0;
+                        BOOL ok = ReadFile(hSerial, chunk, sizeof(chunk), &bytesRead, NULL);
+                        if (!ok) {
+                            disconnect();
+                            break;
+                        }
+                        if (bytesRead == 0)
+                            break;
 
-                        size_t nl;
-                        while ((nl = incomingBuffer.find('\n')) != std::string::npos) {
-                            std::string line = incomingBuffer.substr(0, nl);
-                            if (!line.empty() && line.back() == '\r')
-                                line.pop_back();
-
-                            incomingBuffer.erase(0, nl + 1);
-
-                            if (line == "__clear__") {
-                                history.clear();
-                            } else if (line == "__run_start__") {
-                                scriptRunning = true;
-                                resetTab();
-                            } else if (line == "__run_end__") {
-                                scriptRunning = false;
-                                singleKeyMode = false;
-                            } else if (line == "__key_start__") {
-                                singleKeyMode = true;
-                                resetTab();
-                                currentLine.clear();
-                                cursorPos = 0;
-                            } else if (line == "__key_end__") {
-                                singleKeyMode = false;
-                            } else if (line == "__send_file__") {
-                                if (fileUpload.StartUpload(hSerial)) {
+                        for (DWORD i = 0; i < bytesRead; i++) {
+                            uint8_t b = chunk[i];
+                            switch (rxState) {
+                                case RxState::WaitMagic1:
+                                    if (b == 0xAA)
+                                        rxState = RxState::WaitMagic2;
                                     break;
-                                } else {
-                                    const char* abortCmd = "PUT_ABORT\n";
-                                    DWORD bytesWritten = 0;
-                                    if (!WriteFile(hSerial, abortCmd, (DWORD)strlen(abortCmd), &bytesWritten, NULL)) {
-                                        disconnect();
-                                        break;
+                                case RxState::WaitMagic2:
+                                    if (b == 0x55)
+                                        rxState = RxState::WaitCmd;
+                                    else if (b != 0xAA)
+                                        rxState = RxState::WaitMagic1;
+                                    break;
+                                case RxState::WaitCmd:
+                                    if (b == 0x01) {
+                                        rxState = RxState::DirtyCount;
+                                    } else if (b == 0x02) {
+                                        rxBytePos = 0;
+                                        rxState = RxState::FullFrameData;
+                                    } else if (b == 0x03) {
+                                        rxBytePos = 0;
+                                        rxState = RxState::UploadPos;
+                                    } else {
+                                        rxState = (b == 0xAA) ? RxState::WaitMagic2 : RxState::WaitMagic1;
                                     }
-                                }
-                            } else if (line == "__put_ready__" || line == "__ack__" || line == "__put_ok__" || line == "__put_err__") {
-                            } else if (!line.empty()) {
-                                history.push_back(line);
-                                while (history.size() > MAXHISTORY)
-                                    history.erase(history.begin());
+                                    break;
+                                case RxState::DirtyCount:
+                                    if (b == 0 || b > BASE_HEIGHT) {
+                                        rxState = RxState::WaitMagic1;
+                                    } else {
+                                        rxDirtyLeft = b;
+                                        rxState = RxState::DirtyRowIndex;
+                                    }
+                                    break;
+                                case RxState::DirtyRowIndex:
+                                    rxRowIndex = b;
+                                    rxBytePos = 0;
+                                    rxState = RxState::DirtyRowData;
+                                    break;
+                                case RxState::DirtyRowData:
+                                    if (rxRowIndex < BASE_HEIGHT)
+                                        framebuffer[rxRowIndex * FB_ROW_BYTES + rxBytePos] = b;
+                                    rxBytePos++;
+                                    if (rxBytePos >= FB_ROW_BYTES) {
+                                        fbDirty = true;
+                                        rxDirtyLeft--;
+                                        rxState = (rxDirtyLeft > 0) ? RxState::DirtyRowIndex : RxState::WaitMagic1;
+                                    }
+                                    break;
+                                case RxState::FullFrameData:
+                                    framebuffer[rxBytePos++] = b;
+                                    if (rxBytePos >= FB_SIZE) {
+                                        fbDirty = true;
+                                        rxState = RxState::WaitMagic1;
+                                    }
+                                    break;
+                                case RxState::UploadPos:
+                                    rxUploadBuf[rxBytePos++] = b;
+                                    if (rxBytePos >= 3) {
+                                        uploadSpinnerX = (int)rxUploadBuf[0] | ((int)rxUploadBuf[1] << 8);
+                                        uploadSpinnerY = (int)rxUploadBuf[2];
+                                        rxState = RxState::WaitMagic1;
+                                        if (fileUpload.StartUpload(hSerial)) {
+                                            uploadStarted = true;
+                                        } else {
+                                            const char* abortCmd = "PUT_ABORT\n";
+                                            sendBytes(abortCmd, (DWORD)strlen(abortCmd));
+                                        }
+                                    }
+                                    break;
                             }
+                            if (uploadStarted)
+                                break;
                         }
                     }
                 }
@@ -535,239 +649,90 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         }
 
         if (hSerial != INVALID_HANDLE_VALUE) {
-            if (ImGui::IsKeyPressed(ImGuiKey_PageUp))
-                scrollOffset += SCROLL_STEP;
-            if (ImGui::IsKeyPressed(ImGuiKey_PageDown))
-                scrollOffset = scrollOffset > SCROLL_STEP ? scrollOffset - SCROLL_STEP : 0;
-
-            if (io.MouseWheel != 0.0f) {
-                int steps = (int)(io.MouseWheel * 3.0f);
-                if (steps > 0)
-                    scrollOffset += (size_t)steps;
-                else if (steps < 0) {
-                    size_t d = (size_t)(-steps);
-                    scrollOffset = scrollOffset > d ? scrollOffset - d : 0;
-                }
-            }
-
-            if (ImGui::IsKeyPressed(ImGuiKey_Enter))
-                scrollOffset = 0;
-
             if (fileUpload.IsUploading()) {
                 io.InputQueueCharacters.resize(0);
-            } else if (singleKeyMode) {
-                if (ImGui::IsKeyPressed(ImGuiKey_Escape) || (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C))) {
-                    io.InputQueueCharacters.resize(0);
-                    const char ctrlC = '\x03';
-                    DWORD bytesWritten = 0;
-                    if (!WriteFile(hSerial, &ctrlC, 1, &bytesWritten, NULL)) {
-                        disconnect();
-                    }
-                } else if (ImGui::IsKeyPressed(ImGuiKey_Enter)) {
-                    io.InputQueueCharacters.resize(0);
-                    const char nlChar = '\n';
-                    DWORD bytesWritten = 0;
-                    if (!WriteFile(hSerial, &nlChar, 1, &bytesWritten, NULL)) {
-                        disconnect();
-                    }
-                } else {
-                    for (int i = 0; i < io.InputQueueCharacters.Size; i++) {
-                        unsigned int c = io.InputQueueCharacters[i];
-                        if (c >= 0x20 && c <= 0x7E) {
-                            char ch = (char)c;
-                            DWORD bytesWritten = 0;
-                            if (!WriteFile(hSerial, &ch, 1, &bytesWritten, NULL)) {
-                                disconnect();
-                            }
-                            break;
-                        }
-                    }
-                    io.InputQueueCharacters.resize(0);
-                }
             } else {
-                if (scriptRunning && (ImGui::IsKeyPressed(ImGuiKey_Escape) || (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C)))) {
-                    std::string activeText = incomingBuffer + currentLine;
-                    if (!activeText.empty()) {
-                        history.push_back(activeText);
-                        while (history.size() > MAXHISTORY)
-                            history.erase(history.begin());
-                    }
-                    incomingBuffer.clear();
-                    currentLine.clear();
-                    cursorPos = 0;
-                    resetTab();
-                    const char ctrlC = '\x03';
-                    DWORD bytesWritten = 0;
-                    if (!WriteFile(hSerial, &ctrlC, 1, &bytesWritten, NULL)) {
-                        disconnect();
-                    }
+                if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C)) {
+                    const uint8_t ctrlC = 0x03;
+                    sendBytes(&ctrlC, 1);
                 }
 
                 if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V)) {
                     const char* clipText = ImGui::GetClipboardText();
                     if (clipText != nullptr) {
+                        std::string batch;
                         while (*clipText) {
-                            char c = *clipText++;
-                            if (c == '\r' || c == '\n') break;
+                            unsigned char c = (unsigned char)*clipText++;
+                            if (c == '\r' || c == '\n')
+                                break;
                             if (c >= 0x20 && c <= 0x7E) {
-                                currentLine.insert(cursorPos, 1, c);
-                                cursorPos++;
-                                resetTab();
+                                batch.push_back((char)PKT_OUT_PREFIX);
+                                batch.push_back((char)PKT_OUT_CHAR);
+                                batch.push_back((char)c);
                             }
                         }
+                        if (!batch.empty())
+                            sendBytes(batch.data(), (DWORD)batch.size());
                     }
                 }
 
-                for (int i = 0; i < io.InputQueueCharacters.Size; i++) {
-                    unsigned int c = io.InputQueueCharacters[i];
-                    if (c >= 0x20 && c <= 0x7E) {
-                        currentLine.insert(cursorPos, 1, (char)c);
-                        cursorPos++;
-                        resetTab();
-                    }
-                }
-
-                if (!scriptRunning && !fileUpload.HasPendingDrop() && ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
-                    if (!tabActive) {
-                        if (!currentLine.empty() && cursorPos == currentLine.length()) {
-                            std::vector<std::string> matches = GetCommandMatches(currentLine);
-                            if (matches.size() == 1) {
-                                currentLine = matches[0];
-                                cursorPos = currentLine.length();
-                            } else if (matches.size() > 1) {
-                                std::string lcp = LongestCommonPrefix(matches);
-                                if (lcp.length() > currentLine.length()) {
-                                    currentLine = lcp;
-                                    cursorPos = currentLine.length();
-                                    tabBase = lcp;
-                                    tabIndex = -1;
-                                    tabActive = true;
-                                } else {
-                                    tabBase = currentLine;
-                                    tabIndex = io.KeyShift ? (int)matches.size() - 1 : 0;
-                                    currentLine = matches[tabIndex];
-                                    cursorPos = currentLine.length();
-                                    tabActive = true;
-                                }
-                            }
-                        }
-                    } else {
-                        std::vector<std::string> matches = GetCommandMatches(tabBase);
-                        if (!matches.empty()) {
-                            if (io.KeyShift) {
-                                tabIndex = (tabIndex <= 0) ? (int)matches.size() - 1 : tabIndex - 1;
-                            } else {
-                                tabIndex = (tabIndex < 0) ? 0 : (tabIndex + 1) % (int)matches.size();
-                            }
-                            currentLine = matches[tabIndex];
-                            cursorPos = currentLine.length();
-                        } else {
-                            resetTab();
+                if (io.InputQueueCharacters.Size > 0) {
+                    std::string batch;
+                    for (int i = 0; i < io.InputQueueCharacters.Size; i++) {
+                        unsigned int c = io.InputQueueCharacters[i];
+                        if (c >= 0x20 && c <= 0x7E) {
+                            batch.push_back((char)PKT_OUT_PREFIX);
+                            batch.push_back((char)PKT_OUT_CHAR);
+                            batch.push_back((char)c);
                         }
                     }
+                    if (!batch.empty())
+                        sendBytes(batch.data(), (DWORD)batch.size());
                 }
 
-                if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
-                    if (cursorPos > 0)
-                        cursorPos--;
-                    resetTab();
-                }
+                if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))
+                    sendKey(KEY_ENTER);
+                if (ImGui::IsKeyPressed(ImGuiKey_Backspace))
+                    sendKey(KEY_BACKSPACE);
+                if (ImGui::IsKeyPressed(ImGuiKey_Delete))
+                    sendKey(KEY_DELETE);
+                if (ImGui::IsKeyPressed(ImGuiKey_Tab, false))
+                    sendKey(io.KeyShift ? KEY_SHIFT_TAB : KEY_TAB);
+                if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow))
+                    sendKey(KEY_LEFT);
+                if (ImGui::IsKeyPressed(ImGuiKey_RightArrow))
+                    sendKey(KEY_RIGHT);
+                if (ImGui::IsKeyPressed(ImGuiKey_UpArrow))
+                    sendKey(KEY_UP);
+                if (ImGui::IsKeyPressed(ImGuiKey_DownArrow))
+                    sendKey(KEY_DOWN);
+                if (ImGui::IsKeyPressed(ImGuiKey_Home))
+                    sendKey(KEY_HOME);
+                if (ImGui::IsKeyPressed(ImGuiKey_End))
+                    sendKey(KEY_END);
+                if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+                    sendKey(KEY_ESC);
+                if (ImGui::IsKeyPressed(ImGuiKey_PageUp))
+                    sendKey(KEY_PGUP);
+                if (ImGui::IsKeyPressed(ImGuiKey_PageDown))
+                    sendKey(KEY_PGDN);
 
-                if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
-                    if (cursorPos < currentLine.length())
-                        cursorPos++;
-                    resetTab();
-                }
-
-                if (ImGui::IsKeyPressed(ImGuiKey_Home)) {
-                    cursorPos = 0;
-                    resetTab();
-                }
-
-                if (ImGui::IsKeyPressed(ImGuiKey_End)) {
-                    cursorPos = currentLine.length();
-                    resetTab();
-                }
-
-                if (!scriptRunning && ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
-                    std::string recalled;
-                    if (cmdHistory.Prev(currentLine, recalled)) {
-                        currentLine = recalled;
-                        cursorPos = currentLine.length();
-                        resetTab();
-                    }
-                }
-
-                if (!scriptRunning && ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
-                    std::string recalled;
-                    if (cmdHistory.Next(currentLine, recalled)) {
-                        currentLine = recalled;
-                        cursorPos = currentLine.length();
-                        resetTab();
-                    }
-                }
-
-                if (ImGui::IsKeyPressed(ImGuiKey_Backspace) && cursorPos > 0) {
-                    currentLine.erase(cursorPos - 1, 1);
-                    cursorPos--;
-                    resetTab();
-                }
-
-                if (!scriptRunning && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-                    if (fileUpload.HasPendingDrop())
-                        fileUpload.Reset();
-                    cmdHistory.ResetBrowse();
-                    resetTab();
-                    currentLine.clear();
-                    cursorPos = 0;
-                }
-
-                if (ImGui::IsKeyPressed(ImGuiKey_Enter)) {
-                    cmdHistory.ResetBrowse();
-                    resetTab();
-                    if (scriptRunning) {
-                        std::string fullLine = incomingBuffer + currentLine;
-                        history.push_back(fullLine);
-                        while (history.size() > MAXHISTORY)
-                            history.erase(history.begin());
-                        incomingBuffer.clear();
-                        std::string inputToSend = currentLine + "\n";
-                        DWORD bytesWritten = 0;
-                        if (!WriteFile(hSerial, inputToSend.c_str(), (DWORD)inputToSend.length(), &bytesWritten, NULL)) {
-                            disconnect();
-                        }
-                        currentLine.clear();
-                        cursorPos = 0;
-                    } else if (fileUpload.HasPendingDrop() && fileUpload.MatchesCommand(currentLine)) {
-                        history.push_back(currentLine);
-                        while (history.size() > MAXHISTORY)
-                            history.erase(history.begin());
-                        std::string dropCmd;
-                        if (fileUpload.ConsumeDropCommand(dropCmd)) {
-                            DWORD bytesWritten = 0;
-                            if (!WriteFile(hSerial, dropCmd.c_str(), (DWORD)dropCmd.length(), &bytesWritten, NULL)) {
-                                disconnect();
-                            }
-                        }
-                        currentLine.clear();
-                        cursorPos = 0;
-                    } else {
-                        if (fileUpload.HasPendingDrop())
-                            fileUpload.Reset();
-                        cmdHistory.Push(currentLine);
-                        history.push_back(currentLine);
-                        while (history.size() > MAXHISTORY)
-                            history.erase(history.begin());
-                        std::string commandToSend = currentLine + "\n";
-                        DWORD bytesWritten = 0;
-                        if (!WriteFile(hSerial, commandToSend.c_str(), (DWORD)commandToSend.length(), &bytesWritten, NULL)) {
-                            disconnect();
-                        }
-                        currentLine.clear();
-                        cursorPos = 0;
+                if (io.MouseWheel != 0.0f) {
+                    int steps = (int)(io.MouseWheel * 3.0f);
+                    if (steps > 0) {
+                        for (int s = 0; s < steps; s++)
+                            sendKey(KEY_WHEEL_UP);
+                    } else if (steps < 0) {
+                        for (int s = 0; s < -steps; s++)
+                            sendKey(KEY_WHEEL_DOWN);
                     }
                 }
             }
+        }
+
+        if (hSerial != INVALID_HANDLE_VALUE && fbDirty) {
+            UpdateDisplayTexture(framebuffer);
+            fbDirty = false;
         }
 
         int renderScale = (int)(g_d3dpp.BackBufferWidth / BASE_WIDTH);
@@ -782,97 +747,36 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                                  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus;
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 8.0f * scale));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 
         ImGui::Begin("Display", nullptr, flags);
         {
             const ImU32 white = IM_COL32(255, 255, 255, 255);
             ImDrawList* dl = ImGui::GetWindowDrawList();
-            ImVec2 o(floorf(vp->WorkPos.x + 8.0f * scale), floorf(vp->WorkPos.y + 8.0f * scale));
 
             if (hSerial == INVALID_HANDLE_VALUE) {
+                ImVec2 o(floorf(vp->WorkPos.x + 8.0f * scale), floorf(vp->WorkPos.y + 8.0f * scale));
                 FwStatus status = fwStatus.load();
                 if (status == FwStatus::Installing) {
-                    Font8x8::Draw(dl, ImVec2(o.x, o.y), "INSTALLING ", scale, white);
-                    Font8x8::DrawSpinner(dl, ImVec2(o.x + 88.0f * scale, o.y), scale, white, 6.0f);
+                    DrawStatusText(dl, o, "INSTALLING ", scale, white);
+                    DrawSpinner(dl, ImVec2(o.x + 88.0f * scale, o.y), scale, white, 6.0f);
                 } else if (status == FwStatus::NoFirmware) {
-                    Font8x8::Draw(dl, ImVec2(o.x, o.y), "NO FW FILE ", scale, white);
-                    Font8x8::DrawSpinner(dl, ImVec2(o.x + 88.0f * scale, o.y), scale, white, 6.0f);
+                    DrawStatusText(dl, o, "NO FW FILE ", scale, white);
+                    DrawSpinner(dl, ImVec2(o.x + 88.0f * scale, o.y), scale, white, 6.0f);
                 } else {
-                    Font8x8::Draw(dl, ImVec2(o.x, o.y), "FINDING ", scale, white);
-                    Font8x8::DrawSpinner(dl, ImVec2(o.x + 64.0f * scale, o.y), scale, white, 6.0f);
+                    DrawStatusText(dl, o, "FINDING ", scale, white);
+                    DrawSpinner(dl, ImVec2(o.x + 64.0f * scale, o.y), scale, white, 6.0f);
                 }
-            } else {
-                std::vector<Row> rows;
-                for (const auto& entry : history) {
-                    if (entry.empty()) {
-                        rows.push_back({ "", true, false });
-                        continue;
-                    }
-                    for (size_t pos = 0; pos < entry.length(); pos += COLS)
-                        rows.push_back({ entry.substr(pos, COLS), pos == 0, false });
-                }
-
-                size_t inputStartRow = rows.size();
-                bool showCursor = false;
-                size_t visualCursorPos = cursorPos;
+            } else if (g_DisplayTex) {
+                ImVec2 p0 = vp->WorkPos;
+                ImVec2 p1(vp->WorkPos.x + vp->WorkSize.x, vp->WorkPos.y + vp->WorkSize.y);
+                dl->AddCallback(SetPointSamplerCallback, nullptr);
+                dl->AddImage((ImTextureID)g_DisplayTex, p0, p1);
+                dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
 
                 if (fileUpload.IsUploading()) {
-                    rows.push_back({ "UPLOADING ", false, true });
-                } else if (singleKeyMode) {
-                    if (!incomingBuffer.empty()) {
-                        for (size_t pos = 0; pos < incomingBuffer.length(); pos += COLS)
-                            rows.push_back({ incomingBuffer.substr(pos, COLS), pos == 0, false });
-                    }
-                } else {
-                    showCursor = true;
-                    std::string activeLine = scriptRunning ? (incomingBuffer + currentLine) : currentLine;
-                    visualCursorPos = scriptRunning ? (incomingBuffer.length() + cursorPos) : cursorPos;
-                    if (activeLine.empty()) {
-                        rows.push_back({ "", true, false });
-                    } else {
-                        for (size_t pos = 0; pos < activeLine.length(); pos += COLS)
-                            rows.push_back({ activeLine.substr(pos, COLS), pos == 0, false });
-                        if (activeLine.length() % COLS == 0)
-                            rows.push_back({ "", false, false });
-                    }
-                }
-
-                size_t histCount = inputStartRow;
-                size_t activeCount = rows.size() - inputStartRow;
-                size_t visibleHist = MAXROWS > activeCount ? MAXROWS - activeCount : 0;
-                size_t maxScroll = histCount > visibleHist ? histCount - visibleHist : 0;
-                if (scrollOffset > maxScroll)
-                    scrollOffset = maxScroll;
-
-                size_t histEnd = histCount - scrollOffset;
-                size_t histBegin = histEnd > visibleHist ? histEnd - visibleHist : 0;
-                size_t activeBegin = activeCount > MAXROWS ? rows.size() - MAXROWS : inputStartRow;
-
-                std::vector<size_t> visibleRows;
-                for (size_t i = histBegin; i < histEnd; i++)
-                    visibleRows.push_back(i);
-                for (size_t i = activeBegin; i < rows.size(); i++)
-                    visibleRows.push_back(i);
-                size_t cursorRowIndex = inputStartRow + (visualCursorPos / COLS);
-                size_t cursorCol = visualCursorPos % COLS;
-
-                float yOffset = 0.0f;
-                for (size_t i : visibleRows) {
-                    if (rows[i].uploading) {
-                        Font8x8::Draw(dl, ImVec2(o.x, o.y + yOffset), "UPLOADING ", scale, white);
-                        Font8x8::DrawSpinner(dl, ImVec2(o.x + 80.0f * scale, o.y + yOffset), scale, white, 6.0f);
-                    } else {
-                        if (rows[i].prompt)
-                            Font8x8::Draw(dl, ImVec2(o.x, o.y + yOffset), ">", scale, white);
-                        if (!rows[i].text.empty())
-                            Font8x8::Draw(dl, ImVec2(o.x + 16.0f * scale, o.y + yOffset), rows[i].text.c_str(), scale, white);
-
-                        if (showCursor && i == cursorRowIndex && ((int)(ImGui::GetTime() * 2.0)) % 2 == 0)
-                            Font8x8::Draw(dl, ImVec2(o.x + (16.0f + (float)cursorCol * 8.0f) * scale, o.y + yOffset), "_", scale, white);
-                    }
-
-                    yOffset += 12.0f * scale;
+                    ImVec2 sp(floorf(p0.x + uploadSpinnerX * scale), floorf(p0.y + uploadSpinnerY * scale));
+                    DrawSpinner(dl, sp, scale, white, 6.0f);
                 }
             }
         }

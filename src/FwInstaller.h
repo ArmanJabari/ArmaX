@@ -46,8 +46,9 @@ public:
                 return hSerial;
             }
 
-            std::vector<unsigned char> fwData;
-            if (!LoadFirmwareFile(fwData)) {
+            std::vector<unsigned char> fontData;
+            std::vector<unsigned char> mainData;
+            if (!LoadFirmwareFile("font8x8.py", fontData) || !LoadFirmwareFile("main.py", mainData)) {
                 status.store(FwStatus::NoFirmware);
                 CloseHandle(hSerial);
                 return INVALID_HANDLE_VALUE;
@@ -55,7 +56,7 @@ public:
 
             status.store(FwStatus::Installing);
 
-            if (UploadMainPy(hSerial, fwData)) {
+            if (UploadFirmwareFiles(hSerial, fontData, mainData)) {
                 for (int attempt = 0; attempt < 12; attempt++) {
                     if (TryIdentify(hSerial)) {
                         ConfigurePort(hSerial, true);
@@ -304,7 +305,7 @@ private:
         return picoPorts;
     }
 
-    static bool LoadFirmwareFile(std::vector<unsigned char>& outData) {
+    static bool LoadFirmwareFile(const char* fileName, std::vector<unsigned char>& outData) {
         char fwPath[MAX_PATH];
         GetModuleFileNameA(NULL, fwPath, MAX_PATH);
         char* slash = strrchr(fwPath, '\\');
@@ -312,9 +313,9 @@ private:
             return false;
 
         *(slash + 1) = '\0';
-        strncat(fwPath, "firmware\\main.py", sizeof(fwPath) - strlen(fwPath) - 1);
+        std::string full = std::string(fwPath) + "firmware\\" + fileName;
 
-        std::ifstream file(fwPath, std::ios::binary);
+        std::ifstream file(full.c_str(), std::ios::binary);
         if (!file.is_open())
             return false;
 
@@ -399,11 +400,9 @@ private:
         return true;
     }
 
-    static bool UploadMainPy(HANDLE hSerial, const std::vector<unsigned char>& data) {
-        if (!EnterRawRepl(hSerial))
-            return false;
-
-        if (!ExecRawCommand(hSerial, "f = open('main.py', 'wb')"))
+    static bool UploadSingleRaw(HANDLE hSerial, const char* remoteName, const std::vector<unsigned char>& data) {
+        std::string openCmd = std::string("f = open('") + remoteName + "', 'wb')";
+        if (!ExecRawCommand(hSerial, openCmd))
             return false;
 
         const size_t chunkSize = 128;
@@ -427,7 +426,17 @@ private:
             }
         }
 
-        if (!ExecRawCommand(hSerial, "f.flush(); f.close()"))
+        return ExecRawCommand(hSerial, "f.flush(); f.close()");
+    }
+
+    static bool UploadFirmwareFiles(HANDLE hSerial, const std::vector<unsigned char>& fontData, const std::vector<unsigned char>& mainData) {
+        if (!EnterRawRepl(hSerial))
+            return false;
+
+        if (!UploadSingleRaw(hSerial, "font8x8.py", fontData))
+            return false;
+
+        if (!UploadSingleRaw(hSerial, "main.py", mainData))
             return false;
 
         DWORD written = 0;
