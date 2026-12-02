@@ -540,6 +540,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             if (ImGui::IsKeyPressed(ImGuiKey_PageDown))
                 scrollOffset = scrollOffset > SCROLL_STEP ? scrollOffset - SCROLL_STEP : 0;
 
+            if (io.MouseWheel != 0.0f) {
+                int steps = (int)(io.MouseWheel * 3.0f);
+                if (steps > 0)
+                    scrollOffset += (size_t)steps;
+                else if (steps < 0) {
+                    size_t d = (size_t)(-steps);
+                    scrollOffset = scrollOffset > d ? scrollOffset - d : 0;
+                }
+            }
+
             if (ImGui::IsKeyPressed(ImGuiKey_Enter))
                 scrollOffset = 0;
 
