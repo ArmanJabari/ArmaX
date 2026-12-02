@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <urlmon.h>
 #include <string>
 #include <vector>
 #include <fstream>
@@ -21,7 +22,10 @@ public:
         std::vector<std::string> ports = GetActivePicoPorts();
         if (ports.empty()) {
             status.store(FwStatus::Finding);
-            return INVALID_HANDLE_VALUE;
+            if (InstallMicroPython(status))
+                ports = GetActivePicoPorts();
+            if (ports.empty())
+                return INVALID_HANDLE_VALUE;
         }
 
         for (const auto& port : ports) {
@@ -73,6 +77,122 @@ public:
     }
 
 private:
+    static constexpr const char* UF2_URL = "https://micropython.org/resources/firmware/RPI_PICO_W-20260824-v1.29.0.uf2";
+
+    static bool FindBootselDrive(std::string& outRoot) {
+        DWORD mask = GetLogicalDrives();
+        for (int i = 0; i < 26; i++) {
+            if (!(mask & (1u << i)))
+                continue;
+            char root[4] = { (char)('A' + i), ':', '\\', 0 };
+            if (GetDriveTypeA(root) != DRIVE_REMOVABLE)
+                continue;
+            char label[MAX_PATH + 1] = { 0 };
+            if (GetVolumeInformationA(root, label, sizeof(label), NULL, NULL, NULL, NULL, 0) &&
+                _stricmp(label, "RPI-RP2") == 0) {
+                outRoot = root;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static bool IsValidUf2(const std::string& path) {
+        std::ifstream f(path.c_str(), std::ios::binary | std::ios::ate);
+        if (!f.is_open())
+            return false;
+
+        std::streamoff size = f.tellg();
+        if (size <= 0 || size % 512 != 0)
+            return false;
+
+        f.seekg(0);
+        char magic[4] = { 0 };
+        f.read(magic, 4);
+        return f.gcount() == 4 && memcmp(magic, "UF2\n", 4) == 0;
+    }
+
+    static bool DownloadUf2(std::string& outPath) {
+        char tmpDir[MAX_PATH];
+        DWORD n = GetTempPathA(MAX_PATH, tmpDir);
+        if (n == 0 || n >= MAX_PATH)
+            return false;
+
+        const char* baseName = strrchr(UF2_URL, '/');
+        baseName = baseName ? baseName + 1 : UF2_URL;
+        outPath = std::string(tmpDir) + "armax_" + baseName;
+
+        if (IsValidUf2(outPath))
+            return true;
+
+        DeleteFileA(outPath.c_str());
+        if (URLDownloadToFileA(NULL, UF2_URL, outPath.c_str(), 0, NULL) != S_OK) {
+            DeleteFileA(outPath.c_str());
+            return false;
+        }
+        if (!IsValidUf2(outPath)) {
+            DeleteFileA(outPath.c_str());
+            return false;
+        }
+        return true;
+    }
+
+    static bool CopyUf2(const std::string& src, const std::string& root) {
+        std::string dst = root + "firmware.uf2";
+        if (CopyFileA(src.c_str(), dst.c_str(), FALSE))
+            return true;
+
+        ULONGLONG start = GetTickCount64();
+        while (GetTickCount64() - start < 3000) {
+            std::string tmp;
+            if (!FindBootselDrive(tmp))
+                return true;
+            Sleep(100);
+        }
+        return false;
+    }
+
+    static bool InstallMicroPython(std::atomic<FwStatus>& status) {
+        static int failCount = 0;
+
+        std::string root;
+        if (!FindBootselDrive(root)) {
+            failCount = 0;
+            return false;
+        }
+        if (failCount >= 3)
+            return false;
+
+        status.store(FwStatus::Installing);
+
+        std::string uf2Path;
+        if (!DownloadUf2(uf2Path)) {
+            failCount++;
+            status.store(FwStatus::NoFirmware);
+            return false;
+        }
+
+        if (!CopyUf2(uf2Path, root)) {
+            failCount++;
+            status.store(FwStatus::Finding);
+            return false;
+        }
+
+        ULONGLONG start = GetTickCount64();
+        while (GetTickCount64() - start < 20000) {
+            if (!GetActivePicoPorts().empty()) {
+                Sleep(2000);
+                failCount = 0;
+                return true;
+            }
+            Sleep(250);
+        }
+
+        failCount++;
+        status.store(FwStatus::Finding);
+        return false;
+    }
+
     static bool ConfigurePort(HANDLE hSerial, bool nonBlocking) {
         DCB dcbSerialParams = { 0 };
         dcbSerialParams.DCBlength = sizeof(dcbSerialParams);

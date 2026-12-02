@@ -2,7 +2,7 @@ CXX      := g++
 TARGET   := Armax-Display.exe
 CXXFLAGS := -std=c++17 -O3 -Iimgui -Isrc
 LDFLAGS  := -mwindows -static
-LDLIBS   := -ld3d9 -ldwmapi -lgdi32 -limm32
+LDLIBS   := -ld3d9 -ldwmapi -lgdi32 -limm32 -lurlmon
 
 SRCS := src/main.cpp \
         imgui/imgui.cpp \
