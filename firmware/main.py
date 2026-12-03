@@ -79,6 +79,7 @@ COMMANDS = (
     "view ",
     "run ",
     "upload",
+    "download ",
     "clear",
     "sys -u",
     "help",
@@ -110,6 +111,7 @@ HELP = (
     "view <name>     View File",
     "run <name>      Run Script",
     "upload          Drop File On Window",
+    "download <name> Download File To PC",
     "clear           Clear Screen",
     "sys -u          Update Firmware",
     "help            This List",
@@ -314,37 +316,40 @@ class Terminal:
         else:
             self.scroll_offset = 0
 
-    def render(self, show_cursor=True, script_mode=False, uploading=False, force=False):
+    def render(self, show_cursor=True, script_mode=False, uploading=False, downloading=False, force=False):
         rows = []
         cols = self.COLS
         for entry in self.history:
             if not entry:
-                rows.append(("", True, False))
+                rows.append(("", True, 0))
                 continue
             for pos in range(0, len(entry), cols):
-                rows.append((entry[pos:pos + cols], pos == 0, False))
+                rows.append((entry[pos:pos + cols], pos == 0, 0))
 
         input_start = len(rows)
         visual_cursor = self.cursor_pos
         spinner_pos = (self.OX + 80, self.OY)
 
         if uploading:
-            rows.append(("UPLOADING ", False, True))
+            rows.append(("UPLOADING ", False, 1))
+            show_cursor = False
+        elif downloading:
+            rows.append(("DOWNLOADING ", False, 2))
             show_cursor = False
         elif not show_cursor:
             if self.incoming_buf:
                 for pos in range(0, len(self.incoming_buf), cols):
-                    rows.append((self.incoming_buf[pos:pos + cols], pos == 0, False))
+                    rows.append((self.incoming_buf[pos:pos + cols], pos == 0, 0))
         else:
             active_line = (self.incoming_buf + self.current_line) if script_mode else self.current_line
             visual_cursor = (len(self.incoming_buf) + self.cursor_pos) if script_mode else self.cursor_pos
             if not active_line:
-                rows.append(("", True, False))
+                rows.append(("", True, 0))
             else:
                 for pos in range(0, len(active_line), cols):
-                    rows.append((active_line[pos:pos + cols], pos == 0, False))
+                    rows.append((active_line[pos:pos + cols], pos == 0, 0))
                 if len(active_line) % cols == 0:
-                    rows.append(("", False, False))
+                    rows.append(("", False, 0))
 
         hist_count = input_start
         active_count = len(rows) - input_start
@@ -369,10 +374,13 @@ class Terminal:
         disp.clear(0)
         y = self.OY
         for idx in visible:
-            txt, has_prompt, is_up = rows[idx]
-            if is_up:
+            txt, has_prompt, mode = rows[idx]
+            if mode == 1:
                 disp.text("UPLOADING ", self.OX, y, 1, 0)
                 spinner_pos = (self.OX + 80, y)
+            elif mode == 2:
+                disp.text("DOWNLOADING ", self.OX, y, 1, 0)
+                spinner_pos = (self.OX + 96, y)
             else:
                 if has_prompt:
                     disp.text(">", self.OX, y, 1, 0)
@@ -759,6 +767,60 @@ def receive_file(fname, total):
             pass
         stdout.write(b"__put_err__\n")
         term.push_line("UPLOAD FAILED")
+
+
+def send_file(fname):
+    try:
+        st = os.stat(fname)
+        if st[0] & 0x4000:
+            term.push_line("NOT_A_FILE")
+            return
+        total = st[6]
+    except Exception:
+        term.push_line("FILE_NOT_FOUND")
+        return
+
+    drain_stdin()
+    sx, sy = term.render(downloading=True)
+    header = bytes((0xAA, 0x55, 0x04, sx & 0xFF, (sx >> 8) & 0xFF, sy & 0xFF))
+    meta = f"{total} {fname}\n".encode("ascii", "ignore")
+    stdout.write(header + meta)
+
+    go = read_line_raw(3000)
+    if go != "GET_GO":
+        term.push_line("DOWNLOAD FAILED")
+        return
+
+    f = None
+    try:
+        f = open(fname, "rb")
+        ok = True
+        while True:
+            chunk = f.read(64)
+            if not chunk:
+                break
+            hex_line = "".join(f"{b:02x}" for b in chunk) + "\n"
+            stdout.write(hex_line.encode("ascii"))
+            ack = read_line_raw(3000)
+            if ack != "__ack__":
+                ok = False
+                break
+        f.close()
+        f = None
+        if ok:
+            stdout.write(b"__get_ok__\n")
+            term.push_line("DOWNLOAD WAS SUCCESSFUL")
+        else:
+            stdout.write(b"__get_err__\n")
+            term.push_line("DOWNLOAD FAILED")
+    except Exception:
+        if f is not None:
+            try:
+                f.close()
+            except Exception:
+                pass
+        stdout.write(b"__get_err__\n")
+        term.push_line("DOWNLOAD FAILED")
 
 
 def run_script(fname):
@@ -1171,6 +1233,24 @@ def execute_command(line, pending_drop):
                     term.push_line("FILE_TOO_LARGE")
                 except Exception:
                     term.push_line("VIEW_FAILED")
+
+    elif raw == "download" or raw.startswith("download "):
+        parts = line.split(None, 1)
+        if len(parts) < 2 or not parts[1].strip():
+            term.push_line("MISSING_NAME")
+        else:
+            req_name = parts[1].strip()
+            fname = None
+            for entry in os.ilistdir():
+                if not (entry[1] & 0x4000) and entry[0] == req_name:
+                    fname = entry[0]
+                    break
+            if fname is None:
+                term.push_line("FILE_NOT_FOUND")
+            elif is_protected(fname):
+                term.push_line("PROTECTED FILE")
+            else:
+                send_file(fname)
 
     elif raw == "run" or raw.startswith("run "):
         parts = line.split(None, 1)

@@ -19,6 +19,7 @@
 #include "imgui_impl_dx9.h"
 #include "FwInstaller.h"
 #include "FileUpload.h"
+#include "FileDownload.h"
 
 static const int             BASE_WIDTH = 320;
 static const int             BASE_HEIGHT = 240;
@@ -304,7 +305,8 @@ enum class RxState {
     DirtyRowIndex,
     DirtyRowData,
     FullFrameData,
-    UploadPos
+    UploadPos,
+    DownloadInfo
 };
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
@@ -388,12 +390,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     int rxRowIndex = 0;
     int rxBytePos = 0;
     uint8_t rxUploadBuf[3] = { 0, 0, 0 };
+    std::string rxDownloadLine;
     int uploadSpinnerX = 88;
     int uploadSpinnerY = 8;
 
     std::string connectedPort = "";
     HANDLE hSerial = INVALID_HANDLE_VALUE;
     FileUpload fileUpload;
+    FileDownload fileDownload;
 
     std::atomic<bool> stopWorker(false);
     std::atomic<bool> scanRequested(true);
@@ -407,10 +411,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         rxDirtyLeft = 0;
         rxRowIndex = 0;
         rxBytePos = 0;
+        rxDownloadLine.clear();
     };
 
     auto disconnect = [&]() {
         fileUpload.Reset();
+        fileDownload.Reset();
         resetRx();
         memset(framebuffer, 0, sizeof(framebuffer));
         fbDirty = true;
@@ -498,7 +504,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         if (!g_DroppedFilePath.empty()) {
             std::string dropped = g_DroppedFilePath;
             g_DroppedFilePath.clear();
-            if (hSerial != INVALID_HANDLE_VALUE && !fileUpload.IsUploading()) {
+            if (hSerial != INVALID_HANDLE_VALUE && !fileUpload.IsUploading() && !fileDownload.IsDownloading()) {
                 uint64_t fSize = 0;
                 std::string fName;
                 if (fileUpload.StageFile(dropped.c_str(), fSize, fName)) {
@@ -522,6 +528,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 pendingSerial = INVALID_HANDLE_VALUE;
                 pendingPort.clear();
                 fileUpload.Reset();
+                fileDownload.Reset();
                 resetRx();
                 memset(framebuffer, 0, sizeof(framebuffer));
                 fbDirty = true;
@@ -534,15 +541,20 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 disconnect();
             }
 
-            if (hSerial != INVALID_HANDLE_VALUE && !fileUpload.IsUploading()) {
+            FileDownload::Event downEvent = fileDownload.PollEvent();
+            if (downEvent == FileDownload::Event::Disconnected) {
+                disconnect();
+            }
+
+            if (hSerial != INVALID_HANDLE_VALUE && !fileUpload.IsUploading() && !fileDownload.IsDownloading()) {
                 DWORD commErrors = 0;
                 COMSTAT commStat;
                 if (!ClearCommError(hSerial, &commErrors, &commStat)) {
                     disconnect();
                 } else {
                     uint8_t chunk[1024];
-                    bool uploadStarted = false;
-                    for (int iter = 0; iter < 16 && !uploadStarted; iter++) {
+                    bool transferStarted = false;
+                    for (int iter = 0; iter < 16 && !transferStarted; iter++) {
                         DWORD bytesRead = 0;
                         BOOL ok = ReadFile(hSerial, chunk, sizeof(chunk), &bytesRead, NULL);
                         if (!ok) {
@@ -574,6 +586,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                                     } else if (b == 0x03) {
                                         rxBytePos = 0;
                                         rxState = RxState::UploadPos;
+                                    } else if (b == 0x04) {
+                                        rxBytePos = 0;
+                                        rxDownloadLine.clear();
+                                        rxState = RxState::DownloadInfo;
                                     } else {
                                         rxState = (b == 0xAA) ? RxState::WaitMagic2 : RxState::WaitMagic1;
                                     }
@@ -615,15 +631,56 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                                         uploadSpinnerY = (int)rxUploadBuf[2];
                                         rxState = RxState::WaitMagic1;
                                         if (fileUpload.StartUpload(hSerial)) {
-                                            uploadStarted = true;
+                                            transferStarted = true;
                                         } else {
                                             const char* abortCmd = "PUT_ABORT\n";
                                             sendBytes(abortCmd, (DWORD)strlen(abortCmd));
                                         }
                                     }
                                     break;
+                                case RxState::DownloadInfo:
+                                    if (rxBytePos < 3) {
+                                        rxUploadBuf[rxBytePos++] = b;
+                                    } else if (b == '\n') {
+                                        uploadSpinnerX = (int)rxUploadBuf[0] | ((int)rxUploadBuf[1] << 8);
+                                        uploadSpinnerY = (int)rxUploadBuf[2];
+                                        rxState = RxState::WaitMagic1;
+
+                                        size_t sp = rxDownloadLine.find(' ');
+                                        bool valid = false;
+                                        uint64_t dlSize = 0;
+                                        std::string dlName;
+                                        if (sp != std::string::npos) {
+                                            std::string szStr = rxDownloadLine.substr(0, sp);
+                                            dlName = rxDownloadLine.substr(sp + 1);
+                                            if (!szStr.empty() && !dlName.empty()) {
+                                                char* endPtr = nullptr;
+                                                dlSize = strtoull(szStr.c_str(), &endPtr, 10);
+                                                if (endPtr == szStr.c_str() + szStr.size())
+                                                    valid = true;
+                                            }
+                                        }
+                                        rxDownloadLine.clear();
+
+                                        if (valid && fileDownload.StartDownload(hSerial, dlName, dlSize)) {
+                                            transferStarted = true;
+                                        } else {
+                                            const char* abortCmd = "GET_ABORT\n";
+                                            sendBytes(abortCmd, (DWORD)strlen(abortCmd));
+                                        }
+                                    } else if (b != '\r') {
+                                        if (rxDownloadLine.size() < 260) {
+                                            rxDownloadLine.push_back((char)b);
+                                        } else {
+                                            rxDownloadLine.clear();
+                                            rxState = RxState::WaitMagic1;
+                                            const char* abortCmd = "GET_ABORT\n";
+                                            sendBytes(abortCmd, (DWORD)strlen(abortCmd));
+                                        }
+                                    }
+                                    break;
                             }
-                            if (uploadStarted)
+                            if (transferStarted)
                                 break;
                         }
                     }
@@ -649,7 +706,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         }
 
         if (hSerial != INVALID_HANDLE_VALUE) {
-            if (fileUpload.IsUploading()) {
+            if (fileUpload.IsUploading() || fileDownload.IsDownloading()) {
                 io.InputQueueCharacters.resize(0);
             } else {
                 if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C)) {
@@ -774,7 +831,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 dl->AddImage((ImTextureID)g_DisplayTex, p0, p1);
                 dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
 
-                if (fileUpload.IsUploading()) {
+                if (fileUpload.IsUploading() || fileDownload.IsDownloading()) {
                     ImVec2 sp(floorf(p0.x + uploadSpinnerX * scale), floorf(p0.y + uploadSpinnerY * scale));
                     DrawSpinner(dl, sp, scale, white, 6.0f);
                 }
@@ -802,6 +859,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         workerThread.join();
 
     fileUpload.Stop();
+    fileDownload.Stop();
 
     if (pendingSerial != INVALID_HANDLE_VALUE) {
         CloseHandle(pendingSerial);
