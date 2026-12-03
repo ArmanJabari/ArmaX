@@ -762,6 +762,9 @@ def receive_file(fname, total):
 
 
 def run_script(fname):
+    if not fname.lower().endswith(".py"):
+        term.push_line("NOT_PY_FILE")
+        return
     try:
         with open(fname, "r") as f:
             code = f.read()
