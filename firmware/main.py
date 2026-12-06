@@ -516,7 +516,7 @@ def read_event(timeout_ms=40):
     elif v == ord("I"):
         rest = read_line_raw(60)
         if rest == "DENTIFY":
-            stdout.write(b"PICO_W_OK\n")
+            stdout.write(b"PICO_OK\n")
             return ("IDENTIFY", None)
     return None
 
