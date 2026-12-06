@@ -66,36 +66,78 @@ static const unsigned char SPINNER_FRAMES[4][8] = {
     { 0xE7, 0xC3, 0x81, 0x00, 0x00, 0x81, 0xC3, 0xE7 }
 };
 
-static const unsigned char* StatusGlyph(char c) {
-    static const unsigned char G_SPACE[8] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
-    static const unsigned char G_A[8]     = { 0x38, 0x6C, 0xC6, 0xC6, 0xFE, 0xC6, 0xC6, 0x00 };
-    static const unsigned char G_D[8]     = { 0xF8, 0x6C, 0x66, 0x66, 0x66, 0x6C, 0xF8, 0x00 };
-    static const unsigned char G_E[8]     = { 0xFE, 0x62, 0x68, 0x78, 0x68, 0x62, 0xFE, 0x00 };
-    static const unsigned char G_F[8]     = { 0xFE, 0x62, 0x68, 0x78, 0x68, 0x60, 0xF0, 0x00 };
-    static const unsigned char G_G[8]     = { 0x3C, 0x66, 0xC0, 0xC0, 0xCE, 0x66, 0x3E, 0x00 };
-    static const unsigned char G_I[8]     = { 0x3C, 0x18, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00 };
-    static const unsigned char G_L[8]     = { 0xF0, 0x60, 0x60, 0x60, 0x62, 0x66, 0xFE, 0x00 };
-    static const unsigned char G_N[8]     = { 0xC6, 0xE6, 0xF6, 0xDE, 0xCE, 0xC6, 0xC6, 0x00 };
-    static const unsigned char G_O[8]     = { 0x38, 0x6C, 0xC6, 0xC6, 0xC6, 0x6C, 0x38, 0x00 };
-    static const unsigned char G_S[8]     = { 0x7C, 0xC6, 0xE0, 0x7C, 0x0E, 0xC6, 0x7C, 0x00 };
-    static const unsigned char G_T[8]     = { 0x7E, 0x5A, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00 };
-    static const unsigned char G_W[8]     = { 0xC6, 0xC6, 0xC6, 0xD6, 0xFE, 0xEE, 0xC6, 0x00 };
+static const unsigned char STATUS_GLYPHS[64][8] = {
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x18, 0x3C, 0x3C, 0x18, 0x18, 0x00, 0x18, 0x00 },
+    { 0x6C, 0x6C, 0x48, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x6C, 0x6C, 0xFE, 0x6C, 0xFE, 0x6C, 0x6C, 0x00 },
+    { 0x18, 0x7E, 0xC0, 0x7C, 0x06, 0xFC, 0x18, 0x00 },
+    { 0x00, 0xC6, 0xCC, 0x18, 0x30, 0x66, 0xC6, 0x00 },
+    { 0x38, 0x6C, 0x38, 0x76, 0xDC, 0xCC, 0x76, 0x00 },
+    { 0x30, 0x30, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x0C, 0x18, 0x30, 0x30, 0x30, 0x18, 0x0C, 0x00 },
+    { 0x30, 0x18, 0x0C, 0x0C, 0x0C, 0x18, 0x30, 0x00 },
+    { 0x00, 0x66, 0x3C, 0xFF, 0x3C, 0x66, 0x00, 0x00 },
+    { 0x00, 0x18, 0x18, 0x7E, 0x18, 0x18, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x30 },
+    { 0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00 },
+    { 0x06, 0x0C, 0x18, 0x30, 0x60, 0xC0, 0x80, 0x00 },
+    { 0x7C, 0xC6, 0xCE, 0xDE, 0xF6, 0xE6, 0x7C, 0x00 },
+    { 0x18, 0x38, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00 },
+    { 0x7C, 0xC6, 0x06, 0x1C, 0x30, 0x66, 0xFE, 0x00 },
+    { 0x7C, 0xC6, 0x06, 0x3C, 0x06, 0xC6, 0x7C, 0x00 },
+    { 0x1C, 0x3C, 0x6C, 0xCC, 0xFE, 0x0C, 0x1E, 0x00 },
+    { 0xFE, 0xC0, 0xFC, 0x06, 0x06, 0xC6, 0x7C, 0x00 },
+    { 0x38, 0x60, 0xC0, 0xFC, 0xC6, 0xC6, 0x7C, 0x00 },
+    { 0xFE, 0xC6, 0x0C, 0x18, 0x30, 0x30, 0x30, 0x00 },
+    { 0x7C, 0xC6, 0xC6, 0x7C, 0xC6, 0xC6, 0x7C, 0x00 },
+    { 0x7C, 0xC6, 0xC6, 0x7E, 0x06, 0x0C, 0x78, 0x00 },
+    { 0x00, 0x18, 0x18, 0x00, 0x00, 0x18, 0x18, 0x00 },
+    { 0x00, 0x18, 0x18, 0x00, 0x00, 0x18, 0x18, 0x30 },
+    { 0x0C, 0x18, 0x30, 0x60, 0x30, 0x18, 0x0C, 0x00 },
+    { 0x00, 0x00, 0x7E, 0x00, 0x7E, 0x00, 0x00, 0x00 },
+    { 0x60, 0x30, 0x18, 0x0C, 0x18, 0x30, 0x60, 0x00 },
+    { 0x7C, 0xC6, 0x0C, 0x18, 0x18, 0x00, 0x18, 0x00 },
+    { 0x7C, 0xC6, 0xDE, 0xDE, 0xDE, 0xC0, 0x78, 0x00 },
+    { 0x38, 0x6C, 0xC6, 0xC6, 0xFE, 0xC6, 0xC6, 0x00 },
+    { 0xFC, 0x66, 0x66, 0x7C, 0x66, 0x66, 0xFC, 0x00 },
+    { 0x3C, 0x66, 0xC0, 0xC0, 0xC0, 0x66, 0x3C, 0x00 },
+    { 0xF8, 0x6C, 0x66, 0x66, 0x66, 0x6C, 0xF8, 0x00 },
+    { 0xFE, 0x62, 0x68, 0x78, 0x68, 0x62, 0xFE, 0x00 },
+    { 0xFE, 0x62, 0x68, 0x78, 0x68, 0x60, 0xF0, 0x00 },
+    { 0x3C, 0x66, 0xC0, 0xC0, 0xCE, 0x66, 0x3E, 0x00 },
+    { 0xC6, 0xC6, 0xC6, 0xFE, 0xC6, 0xC6, 0xC6, 0x00 },
+    { 0x3C, 0x18, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00 },
+    { 0x1E, 0x0C, 0x0C, 0x0C, 0xCC, 0xCC, 0x78, 0x00 },
+    { 0xE6, 0x66, 0x6C, 0x78, 0x6C, 0x66, 0xE6, 0x00 },
+    { 0xF0, 0x60, 0x60, 0x60, 0x62, 0x66, 0xFE, 0x00 },
+    { 0xC6, 0xEE, 0xFE, 0xFE, 0xD6, 0xC6, 0xC6, 0x00 },
+    { 0xC6, 0xE6, 0xF6, 0xDE, 0xCE, 0xC6, 0xC6, 0x00 },
+    { 0x38, 0x6C, 0xC6, 0xC6, 0xC6, 0x6C, 0x38, 0x00 },
+    { 0xFC, 0x66, 0x66, 0x7C, 0x60, 0x60, 0xF0, 0x00 },
+    { 0x38, 0x6C, 0xC6, 0xC6, 0xD6, 0x7C, 0x0E, 0x00 },
+    { 0xFC, 0x66, 0x66, 0x7C, 0x6C, 0x66, 0xE6, 0x00 },
+    { 0x7C, 0xC6, 0xE0, 0x7C, 0x0E, 0xC6, 0x7C, 0x00 },
+    { 0x7E, 0x5A, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00 },
+    { 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x7C, 0x00 },
+    { 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x6C, 0x38, 0x00 },
+    { 0xC6, 0xC6, 0xC6, 0xD6, 0xFE, 0xEE, 0xC6, 0x00 },
+    { 0xC6, 0xC6, 0x6C, 0x38, 0x6C, 0xC6, 0xC6, 0x00 },
+    { 0x66, 0x66, 0x66, 0x3C, 0x18, 0x18, 0x3C, 0x00 },
+    { 0xFE, 0xC6, 0x8C, 0x18, 0x32, 0x66, 0xFE, 0x00 },
+    { 0x3C, 0x30, 0x30, 0x30, 0x30, 0x30, 0x3C, 0x00 },
+    { 0xC0, 0x60, 0x30, 0x18, 0x0C, 0x06, 0x02, 0x00 },
+    { 0x3C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x3C, 0x00 },
+    { 0x10, 0x38, 0x6C, 0xC6, 0x00, 0x00, 0x00, 0x00 },
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF }
+};
 
-    switch (c) {
-        case 'A': return G_A;
-        case 'D': return G_D;
-        case 'E': return G_E;
-        case 'F': return G_F;
-        case 'G': return G_G;
-        case 'I': return G_I;
-        case 'L': return G_L;
-        case 'N': return G_N;
-        case 'O': return G_O;
-        case 'S': return G_S;
-        case 'T': return G_T;
-        case 'W': return G_W;
-        default:  return G_SPACE;
-    }
+static const unsigned char* StatusGlyph(char c) {
+    unsigned char uc = (unsigned char)c;
+    if (uc >= 0x20 && uc <= 0x5F)
+        return STATUS_GLYPHS[uc - 0x20];
+    return STATUS_GLYPHS[0];
 }
 
 static void DrawGlyph8x8(ImDrawList* dl, ImVec2 pos, const unsigned char* g, float scale, ImU32 col) {
@@ -401,10 +443,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     std::atomic<bool> stopWorker(false);
     std::atomic<bool> scanRequested(true);
-    std::atomic<FwStatus> fwStatus(FwStatus::Finding);
+    FwInstallContext fwCtx;
     std::mutex serialMutex;
     HANDLE pendingSerial = INVALID_HANDLE_VALUE;
     std::string pendingPort = "";
+
+    int menuBoardCursor = 0;
+    int menuVersionCursor = 0;
+    int menuEnterSkipFrames = 0;
+    FwStatus prevFwStatus = FwStatus::Finding;
 
     auto resetRx = [&]() {
         rxState = RxState::WaitMagic1;
@@ -424,7 +471,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             CloseHandle(hSerial);
             hSerial = INVALID_HANDLE_VALUE;
         }
-        fwStatus.store(FwStatus::Finding);
+        fwCtx.selectedBoard.store(-1);
+        fwCtx.selectedVersion.store(-1);
+        fwCtx.status.store(FwStatus::Finding);
         scanRequested.store(true);
     };
 
@@ -448,7 +497,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         while (!stopWorker.load()) {
             if (scanRequested.load()) {
                 std::string foundPort;
-                HANDLE h = FwInstaller::ScanOrInstall(foundPort, fwStatus);
+                HANDLE h = FwInstaller::ScanOrInstall(foundPort, fwCtx, stopWorker);
                 if (h != INVALID_HANDLE_VALUE) {
                     std::lock_guard<std::mutex> lock(serialMutex);
                     pendingSerial = h;
@@ -705,7 +754,53 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             }
         }
 
-        if (hSerial != INVALID_HANDLE_VALUE) {
+        if (hSerial == INVALID_HANDLE_VALUE) {
+            FwStatus status = fwCtx.status.load();
+            if (status != prevFwStatus) {
+                if (status == FwStatus::SelectBoard) {
+                    menuBoardCursor = 0;
+                    menuEnterSkipFrames = 2;
+                } else if (status == FwStatus::SelectVersion) {
+                    menuVersionCursor = 0;
+                    menuEnterSkipFrames = 2;
+                }
+                prevFwStatus = status;
+            }
+
+            if (menuEnterSkipFrames > 0)
+                menuEnterSkipFrames--;
+
+            bool enterPressed = (menuEnterSkipFrames == 0) &&
+                (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+
+            if (status == FwStatus::SelectBoard) {
+                if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, false) || ImGui::IsKeyPressed(ImGuiKey_DownArrow, false))
+                    menuBoardCursor = (menuBoardCursor + 1) % 2;
+                if (enterPressed) {
+                    fwCtx.selectedBoard.store(menuBoardCursor);
+                    menuVersionCursor = 0;
+                    menuEnterSkipFrames = 2;
+                    fwCtx.status.store(FwStatus::SelectVersion);
+                    prevFwStatus = FwStatus::SelectVersion;
+                }
+            } else if (status == FwStatus::SelectVersion) {
+                if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, false))
+                    menuVersionCursor = (menuVersionCursor + FwInstaller::FW_VERSION_COUNT - 1) % FwInstaller::FW_VERSION_COUNT;
+                if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, false))
+                    menuVersionCursor = (menuVersionCursor + 1) % FwInstaller::FW_VERSION_COUNT;
+                if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                    fwCtx.selectedBoard.store(-1);
+                    menuEnterSkipFrames = 2;
+                    fwCtx.status.store(FwStatus::SelectBoard);
+                    prevFwStatus = FwStatus::SelectBoard;
+                }
+                if (enterPressed) {
+                    fwCtx.selectedVersion.store(menuVersionCursor);
+                    fwCtx.status.store(FwStatus::Installing);
+                    prevFwStatus = FwStatus::Installing;
+                }
+            }
+        } else {
             if (fileUpload.IsUploading() || fileDownload.IsDownloading()) {
                 io.InputQueueCharacters.resize(0);
             } else {
@@ -809,12 +904,63 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         ImGui::Begin("Display", nullptr, flags);
         {
             const ImU32 white = IM_COL32(255, 255, 255, 255);
+            const ImU32 black = IM_COL32(15, 15, 15, 255);
             ImDrawList* dl = ImGui::GetWindowDrawList();
 
             if (hSerial == INVALID_HANDLE_VALUE) {
                 ImVec2 o(floorf(vp->WorkPos.x + 8.0f * scale), floorf(vp->WorkPos.y + 8.0f * scale));
-                FwStatus status = fwStatus.load();
-                if (status == FwStatus::Installing) {
+                FwStatus status = fwCtx.status.load();
+                int selBoard = fwCtx.selectedBoard.load();
+                int selVer = fwCtx.selectedVersion.load();
+                bool showMenu = (status == FwStatus::SelectBoard) ||
+                                (status == FwStatus::SelectVersion) ||
+                                (status == FwStatus::Installing && selBoard >= 0 && selVer >= 0);
+
+                if (showMenu) {
+                    int activeBoard = (status == FwStatus::SelectBoard) ? menuBoardCursor : selBoard;
+                    if (activeBoard < 0) activeBoard = menuBoardCursor;
+
+                    DrawStatusText(dl, o, "SELECT BOARD:", scale, white);
+                    bool pico2 = fwCtx.isPico2.load();
+                    const char* boards[2] = {
+                        pico2 ? "RASPBERRY PI PICO 2" : "RASPBERRY PI PICO",
+                        pico2 ? "RASPBERRY PI PICO 2 W" : "RASPBERRY PI PICO W"
+                    };
+                    for (int i = 0; i < 2; i++) {
+                        float itemY = o.y + (16.0f + i * 14.0f) * scale;
+                        if (i == activeBoard) {
+                            ImVec2 r0(floorf(o.x), floorf(itemY - 2.0f * scale));
+                            ImVec2 r1(floorf(vp->WorkPos.x + (BASE_WIDTH - 8.0f) * scale), floorf(itemY + 10.0f * scale));
+                            dl->AddRectFilled(r0, r1, white);
+                            DrawStatusText(dl, ImVec2(floorf(o.x + 4.0f * scale), floorf(itemY)), boards[i], scale, black);
+                        } else {
+                            DrawStatusText(dl, ImVec2(floorf(o.x + 4.0f * scale), floorf(itemY)), boards[i], scale, white);
+                        }
+                    }
+
+                    if (status == FwStatus::SelectVersion || (status == FwStatus::Installing && selVer >= 0)) {
+                        int activeVer = (status == FwStatus::SelectVersion) ? menuVersionCursor : selVer;
+                        ImVec2 vo(o.x, floorf(o.y + 56.0f * scale));
+                        DrawStatusText(dl, vo, "SELECT VERSION:", scale, white);
+                        for (int i = 0; i < FwInstaller::FW_VERSION_COUNT; i++) {
+                            float itemY = vo.y + (16.0f + i * 14.0f) * scale;
+                            if (i == activeVer) {
+                                ImVec2 r0(floorf(vo.x), floorf(itemY - 2.0f * scale));
+                                ImVec2 r1(floorf(vp->WorkPos.x + (BASE_WIDTH - 8.0f) * scale), floorf(itemY + 10.0f * scale));
+                                dl->AddRectFilled(r0, r1, white);
+                                DrawStatusText(dl, ImVec2(floorf(vo.x + 4.0f * scale), floorf(itemY)), FwInstaller::FW_VERSIONS[i].label, scale, black);
+                            } else {
+                                DrawStatusText(dl, ImVec2(floorf(vo.x + 4.0f * scale), floorf(itemY)), FwInstaller::FW_VERSIONS[i].label, scale, white);
+                            }
+                        }
+
+                        if (status == FwStatus::Installing) {
+                            ImVec2 ioPos(o.x, floorf(vo.y + 98.0f * scale));
+                            DrawStatusText(dl, ioPos, "INSTALLING ", scale, white);
+                            DrawSpinner(dl, ImVec2(ioPos.x + 88.0f * scale, ioPos.y), scale, white, 6.0f);
+                        }
+                    }
+                } else if (status == FwStatus::Installing) {
                     DrawStatusText(dl, o, "INSTALLING ", scale, white);
                     DrawSpinner(dl, ImVec2(o.x + 88.0f * scale, o.y), scale, white, 6.0f);
                 } else if (status == FwStatus::NoFirmware) {

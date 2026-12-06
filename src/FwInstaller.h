@@ -11,20 +11,75 @@
 
 enum class FwStatus {
     Finding,
+    SelectBoard,
+    SelectVersion,
     Installing,
     NoFirmware,
     Connected
 };
 
+struct FwVersionInfo {
+    const char* label;
+    const char* date;
+    const char* ver;
+};
+
+struct FwInstallContext {
+    std::atomic<FwStatus> status{ FwStatus::Finding };
+    std::atomic<bool> isPico2{ false };
+    std::atomic<int> selectedBoard{ -1 };
+    std::atomic<int> selectedVersion{ -1 };
+};
+
 class FwInstaller {
 public:
-    static HANDLE ScanOrInstall(std::string& foundPortName, std::atomic<FwStatus>& status) {
+    static constexpr int FW_VERSION_COUNT = 5;
+    static constexpr FwVersionInfo FW_VERSIONS[FW_VERSION_COUNT] = {
+        { "V1.29.0 (LATEST)", "20260824", "v1.29.0" },
+        { "V1.28.0", "20260406", "v1.28.0" },
+        { "V1.27.0", "20251209", "v1.27.0" },
+        { "V1.26.1", "20250911", "v1.26.1" },
+        { "V1.26.0 (RECOMMENDED)", "20250809", "v1.26.0" }
+    };
+
+    static HANDLE ScanOrInstall(std::string& foundPortName, FwInstallContext& ctx, std::atomic<bool>& stopWorker) {
         std::vector<std::string> ports = GetActivePicoPorts();
         if (ports.empty()) {
-            status.store(FwStatus::Finding);
-            if (InstallMicroPython(status))
-                ports = GetActivePicoPorts();
-            if (ports.empty())
+            std::string root;
+            bool pico2 = false;
+            if (!FindBootselDrive(root, pico2)) {
+                if (ctx.status.load() != FwStatus::NoFirmware)
+                    ctx.status.store(FwStatus::Finding);
+                return INVALID_HANDLE_VALUE;
+            }
+
+            ctx.isPico2.store(pico2);
+            ctx.selectedBoard.store(-1);
+            ctx.selectedVersion.store(-1);
+            ctx.status.store(FwStatus::SelectBoard);
+
+            while (!stopWorker.load()) {
+                std::string curRoot;
+                bool curPico2 = false;
+                if (!FindBootselDrive(curRoot, curPico2)) {
+                    ctx.selectedBoard.store(-1);
+                    ctx.selectedVersion.store(-1);
+                    ctx.status.store(FwStatus::Finding);
+                    return INVALID_HANDLE_VALUE;
+                }
+
+                int boardIdx = ctx.selectedBoard.load();
+                int verIdx = ctx.selectedVersion.load();
+                if (boardIdx >= 0 && verIdx >= 0) {
+                    if (InstallMicroPython(ctx, curRoot, curPico2, boardIdx, verIdx))
+                        ports = GetActivePicoPorts();
+                    break;
+                }
+
+                Sleep(30);
+            }
+
+            if (stopWorker.load() || ports.empty())
                 return INVALID_HANDLE_VALUE;
         }
 
@@ -42,26 +97,26 @@ public:
             if (TryIdentify(hSerial)) {
                 ConfigurePort(hSerial, true);
                 foundPortName = port;
-                status.store(FwStatus::Connected);
+                ctx.status.store(FwStatus::Connected);
                 return hSerial;
             }
 
             std::vector<unsigned char> fontData;
             std::vector<unsigned char> mainData;
             if (!LoadFirmwareFile("font8x8.py", fontData) || !LoadFirmwareFile("main.py", mainData)) {
-                status.store(FwStatus::NoFirmware);
+                ctx.status.store(FwStatus::NoFirmware);
                 CloseHandle(hSerial);
                 return INVALID_HANDLE_VALUE;
             }
 
-            status.store(FwStatus::Installing);
+            ctx.status.store(FwStatus::Installing);
 
             if (UploadFirmwareFiles(hSerial, fontData, mainData)) {
                 for (int attempt = 0; attempt < 12; attempt++) {
                     if (TryIdentify(hSerial)) {
                         ConfigurePort(hSerial, true);
                         foundPortName = port;
-                        status.store(FwStatus::Connected);
+                        ctx.status.store(FwStatus::Connected);
                         return hSerial;
                     }
                     Sleep(150);
@@ -71,16 +126,14 @@ public:
             CloseHandle(hSerial);
         }
 
-        if (status.load() != FwStatus::NoFirmware)
-            status.store(FwStatus::Finding);
+        if (ctx.status.load() != FwStatus::NoFirmware)
+            ctx.status.store(FwStatus::Finding);
 
         return INVALID_HANDLE_VALUE;
     }
 
 private:
-    static constexpr const char* UF2_URL = "https://micropython.org/resources/firmware/RPI_PICO_W-20260824-v1.29.0.uf2";
-
-    static bool FindBootselDrive(std::string& outRoot) {
+    static bool FindBootselDrive(std::string& outRoot, bool& outIsPico2) {
         DWORD mask = GetLogicalDrives();
         for (int i = 0; i < 26; i++) {
             if (!(mask & (1u << i)))
@@ -89,10 +142,17 @@ private:
             if (GetDriveTypeA(root) != DRIVE_REMOVABLE)
                 continue;
             char label[MAX_PATH + 1] = { 0 };
-            if (GetVolumeInformationA(root, label, sizeof(label), NULL, NULL, NULL, NULL, 0) &&
-                _stricmp(label, "RPI-RP2") == 0) {
-                outRoot = root;
-                return true;
+            if (GetVolumeInformationA(root, label, sizeof(label), NULL, NULL, NULL, NULL, 0)) {
+                if (_stricmp(label, "RPI-RP2") == 0) {
+                    outRoot = root;
+                    outIsPico2 = false;
+                    return true;
+                }
+                if (_stricmp(label, "RP2350") == 0) {
+                    outRoot = root;
+                    outIsPico2 = true;
+                    return true;
+                }
             }
         }
         return false;
@@ -113,21 +173,21 @@ private:
         return f.gcount() == 4 && memcmp(magic, "UF2\n", 4) == 0;
     }
 
-    static bool DownloadUf2(std::string& outPath) {
+    static bool DownloadUf2(const std::string& url, std::string& outPath) {
         char tmpDir[MAX_PATH];
         DWORD n = GetTempPathA(MAX_PATH, tmpDir);
         if (n == 0 || n >= MAX_PATH)
             return false;
 
-        const char* baseName = strrchr(UF2_URL, '/');
-        baseName = baseName ? baseName + 1 : UF2_URL;
+        const char* baseName = strrchr(url.c_str(), '/');
+        baseName = baseName ? baseName + 1 : url.c_str();
         outPath = std::string(tmpDir) + "armax_" + baseName;
 
         if (IsValidUf2(outPath))
             return true;
 
         DeleteFileA(outPath.c_str());
-        if (URLDownloadToFileA(NULL, UF2_URL, outPath.c_str(), 0, NULL) != S_OK) {
+        if (URLDownloadToFileA(NULL, url.c_str(), outPath.c_str(), 0, NULL) != S_OK) {
             DeleteFileA(outPath.c_str());
             return false;
         }
@@ -146,36 +206,35 @@ private:
         ULONGLONG start = GetTickCount64();
         while (GetTickCount64() - start < 3000) {
             std::string tmp;
-            if (!FindBootselDrive(tmp))
+            bool dummy = false;
+            if (!FindBootselDrive(tmp, dummy))
                 return true;
             Sleep(100);
         }
         return false;
     }
 
-    static bool InstallMicroPython(std::atomic<FwStatus>& status) {
-        static int failCount = 0;
+    static bool InstallMicroPython(FwInstallContext& ctx, const std::string& root, bool isPico2, int boardIdx, int verIdx) {
+        if (verIdx < 0 || verIdx >= FW_VERSION_COUNT)
+            verIdx = 0;
 
-        std::string root;
-        if (!FindBootselDrive(root)) {
-            failCount = 0;
-            return false;
-        }
-        if (failCount >= 3)
-            return false;
+        const char* prefix = isPico2
+            ? (boardIdx == 1 ? "RPI_PICO2_W" : "RPI_PICO2")
+            : (boardIdx == 1 ? "RPI_PICO_W" : "RPI_PICO");
 
-        status.store(FwStatus::Installing);
+        const FwVersionInfo& info = FW_VERSIONS[verIdx];
+        std::string url = std::string("https://micropython.org/resources/firmware/") + prefix + "-" + info.date + "-" + info.ver + ".uf2";
+
+        ctx.status.store(FwStatus::Installing);
 
         std::string uf2Path;
-        if (!DownloadUf2(uf2Path)) {
-            failCount++;
-            status.store(FwStatus::NoFirmware);
+        if (!DownloadUf2(url, uf2Path)) {
+            ctx.status.store(FwStatus::NoFirmware);
             return false;
         }
 
         if (!CopyUf2(uf2Path, root)) {
-            failCount++;
-            status.store(FwStatus::Finding);
+            ctx.status.store(FwStatus::Finding);
             return false;
         }
 
@@ -183,14 +242,12 @@ private:
         while (GetTickCount64() - start < 20000) {
             if (!GetActivePicoPorts().empty()) {
                 Sleep(2000);
-                failCount = 0;
                 return true;
             }
             Sleep(250);
         }
 
-        failCount++;
-        status.store(FwStatus::Finding);
+        ctx.status.store(FwStatus::Finding);
         return false;
     }
 
@@ -352,7 +409,7 @@ private:
         if (!WriteFile(hSerial, ping, (DWORD)strlen(ping), &written, NULL))
             return false;
 
-        return ReadUntil(hSerial, "PICO_W_OK", 90);
+        return ReadUntil(hSerial, "PICO_OK", 90);
     }
 
     static bool EnterRawRepl(HANDLE hSerial) {
