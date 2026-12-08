@@ -76,6 +76,8 @@ COMMANDS = (
     "rm -f ",
     "rm -d ",
     "write ",
+    "mv ",
+    "cp ",
     "view ",
     "run ",
     "upload",
@@ -108,6 +110,8 @@ HELP = (
     "rm -f <n..>     Remove File",
     "rm -d <n..>     Remove Dir",
     "write <n> <txt> Write Text To File",
+    "mv <s> <d>      Move/Rename",
+    "cp <s> <d>      Copy File",
     "view <name>     View File",
     "run <name>      Run Script",
     "upload          Drop File On Window",
@@ -1196,6 +1200,46 @@ def execute_command(line, pending_drop):
                     term.push_line("FILE_WRITTEN")
                 except Exception:
                     term.push_line("WRITE_FAILED")
+
+
+    elif raw.startswith("mv ") or raw.startswith("cp "):
+        parts = line.split()
+        if len(parts) < 3:
+            term.push_line("MISSING_NAME")
+        else:
+            is_move = parts[0].lower() == "mv"
+            src_name = parts[1]
+            dst_name = parts[2]
+            fail_tag = "MV_FAILED" if is_move else "CP_FAILED"
+            ok_tag = "FILE_MOVED" if is_move else "FILE_COPIED"
+            if is_protected(src_name) or is_protected(dst_name):
+                term.push_line(fail_tag)
+            else:
+                try:
+                    st = os.stat(src_name)
+                    if st[0] & 0x4000:
+                        term.push_line("NOT_A_FILE")
+                    elif not is_move and file_exists(dst_name):
+                        term.push_line("FILE_EXISTS")
+                    else:
+                        if not is_move:
+                            stat = os.statvfs("/")
+                            if st[6] > stat[0] * stat[3]:
+                                term.push_line("FILE IS HUGE")
+                            else:
+                                with open(src_name, "rb") as fsrc:
+                                    with open(dst_name, "wb") as fdst:
+                                        while True:
+                                            chunk = fsrc.read(256)
+                                            if not chunk:
+                                                break
+                                            fdst.write(chunk)
+                                term.push_line(ok_tag)
+                        else:
+                            os.rename(src_name, dst_name)
+                            term.push_line(ok_tag)
+                except Exception:
+                    term.push_line(fail_tag)
 
     elif raw == "view" or raw.startswith("view "):
         parts = line.split(None, 1)
