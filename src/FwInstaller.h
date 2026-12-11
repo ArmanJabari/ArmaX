@@ -103,8 +103,9 @@ public:
 
             std::vector<unsigned char> fontData;
             std::vector<unsigned char> displayData;
+            std::vector<unsigned char> terminalData;
             std::vector<unsigned char> mainData;
-            if (!LoadFirmwareFile("font8x8.py", fontData) || !LoadFirmwareFile("display.py", displayData) || !LoadFirmwareFile("main.py", mainData)) {
+            if (!LoadFirmwareFile("font8x8.py", fontData) || !LoadFirmwareFile("display.py", displayData) || !LoadFirmwareFile("terminal.py", terminalData) || !LoadFirmwareFile("main.py", mainData)) {
                 ctx.status.store(FwStatus::NoFirmware);
                 CloseHandle(hSerial);
                 return INVALID_HANDLE_VALUE;
@@ -112,7 +113,7 @@ public:
 
             ctx.status.store(FwStatus::Installing);
 
-            if (UploadFirmwareFiles(hSerial, fontData, displayData, mainData)) {
+            if (UploadFirmwareFiles(hSerial, fontData, displayData, terminalData, mainData)) {
                 for (int attempt = 0; attempt < 12; attempt++) {
                     if (TryIdentify(hSerial)) {
                         ConfigurePort(hSerial, true);
@@ -487,7 +488,7 @@ private:
         return ExecRawCommand(hSerial, "f.flush(); f.close()");
     }
 
-    static bool UploadFirmwareFiles(HANDLE hSerial, const std::vector<unsigned char>& fontData, const std::vector<unsigned char>& displayData, const std::vector<unsigned char>& mainData) {
+    static bool UploadFirmwareFiles(HANDLE hSerial, const std::vector<unsigned char>& fontData, const std::vector<unsigned char>& displayData, const std::vector<unsigned char>& terminalData, const std::vector<unsigned char>& mainData) {
         if (!EnterRawRepl(hSerial))
             return false;
 
@@ -495,6 +496,9 @@ private:
             return false;
 
         if (!UploadSingleRaw(hSerial, "display.py", displayData))
+            return false;
+
+        if (!UploadSingleRaw(hSerial, "terminal.py", terminalData))
             return false;
 
         if (!UploadSingleRaw(hSerial, "main.py", mainData))
