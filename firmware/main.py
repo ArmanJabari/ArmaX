@@ -6,7 +6,8 @@ import time
 import display
 import terminal
 from protocol import *
-from runner import run_script
+import runner
+from config import *
 
 boot = time.ticks_ms()
 
@@ -15,72 +16,6 @@ sensor_temp = machine.ADC(4)
 conversion_factor = 3.3 / 65535
 
 stdout = sys.stdout.buffer
-
-PROTECTED = ("main.py", "font8x8.py", "display.py", "terminal.py", "protocol.py", "runner.py")
-
-COMMANDS = (
-    "led 0",
-    "led 1",
-    "cpu -t",
-    "cpu -f",
-    "ram -f",
-    "ram -a",
-    "ram -t",
-    "disk -f",
-    "disk -a",
-    "disk -t",
-    "uptime",
-    "cd ",
-    "ls",
-    "mk -f ",
-    "mk -d ",
-    "rm -f ",
-    "rm -d ",
-    "write ",
-    "mv ",
-    "cp ",
-    "view ",
-    "run ",
-    "upload",
-    "download ",
-    "clear",
-    "sys -u",
-    "help",
-)
-
-HELP = (
-    "led 0           LED Off",
-    "led 1           LED On",
-    "cpu -t          Temperature",
-    "cpu -f          Get Frequency",
-    "cpu -f <MHz>    Set Freq (48-250)",
-    "ram -f          Free RAM",
-    "ram -a          Used RAM",
-    "ram -t          Total RAM",
-    "disk -f         Free Disk",
-    "disk -a         Used Disk",
-    "disk -t         Total Disk",
-    "uptime          Time Since Boot",
-    "cd <path>       Change Dir",
-    "ls              List All",
-    "ls -d           List Dirs",
-    "ls -f           List Files",
-    "ls -f <ext>     List By Ext",
-    "mk -f <n..>     Make File",
-    "mk -d <n..>     Make Dir",
-    "rm -f <n..>     Remove File",
-    "rm -d <n..>     Remove Dir",
-    "write <n> <txt> Write Text To File",
-    "mv <s> <d>      Move/Rename",
-    "cp <s> <d>      Copy File",
-    "view <name>     View File",
-    "run <name>      Run Script",
-    "upload          Drop File On Window",
-    "download <name> Download File To PC",
-    "clear           Clear Screen",
-    "sys -u          Update Firmware",
-    "help            This List",
-)
 
 
 class CmdHistory:
@@ -811,7 +746,7 @@ def execute_command(line, pending_drop):
             if fname is None:
                 term.push_line("FILE_NOT_FOUND")
             else:
-                run_script(fname, disp, term)
+                runner.run_script(fname, disp, term)
 
     elif raw == "sys -u":
         try:
@@ -834,6 +769,10 @@ def execute_command(line, pending_drop):
                 pass
             try:
                 os.remove("/runner.py")
+            except Exception:
+                pass
+            try:
+                os.remove("/config.py")
             except Exception:
                 pass
         except Exception:
