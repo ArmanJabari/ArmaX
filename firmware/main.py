@@ -9,6 +9,7 @@ from protocol import *
 import runner
 from config import *
 from history import CmdHistory
+import tui
 
 boot = time.ticks_ms()
 
@@ -120,88 +121,6 @@ def format_entry(entry):
     return f"{tag_padded}{name} ({entry[3]}B)"
 
 
-def load_view_lines(fname, width=36):
-    lines = []
-    with open(fname, "r") as f:
-        for raw_line in f:
-            if "\x00" in raw_line:
-                raise UnicodeError
-            text = raw_line.rstrip("\r\n").replace("\t", "  ")
-            if not text:
-                lines.append(" ")
-            else:
-                for i in range(0, len(text), width):
-                    lines.append(text[i:i + width])
-    return lines
-
-
-def paginate_lines(header, lines):
-    total_pages = (len(lines) + 16) // 17
-    page = 0
-    drain_stdin()
-
-    def draw_cur(force=False):
-        start = page * 17
-        chunk = lines[start:start + 17]
-        footer = f"[{page + 1:02d}|{total_pages:02d}] (B)ACK (N)EXT (Q)UIT"
-        term.render_page(header, chunk, footer, force)
-
-    draw_cur()
-    try:
-        while True:
-            ev = read_event(50)
-            if ev is None:
-                continue
-            kind, val = ev
-            if kind == "SYNC":
-                draw_cur(True)
-            elif kind == "KEY" and val == KEY_ESC:
-                term.clear_history()
-                break
-            elif kind == "CHAR":
-                c = val.lower()
-                if c == "q":
-                    term.clear_history()
-                    break
-                elif c == "n":
-                    if page + 1 < total_pages:
-                        page += 1
-                        draw_cur()
-                elif c == "b":
-                    if page > 0:
-                        page -= 1
-                        draw_cur()
-    except KeyboardInterrupt:
-        term.clear_history()
-
-
-def confirm_prompt(msg):
-    drain_stdin()
-    term.push_line(msg)
-    term.render(show_cursor=False)
-    result = False
-    try:
-        while True:
-            ev = read_event(50)
-            if ev is None:
-                continue
-            kind, val = ev
-            if kind == "SYNC":
-                term.render(show_cursor=False, force=True)
-            elif kind == "KEY" and val == KEY_ESC:
-                break
-            elif kind == "CHAR":
-                c = val.lower()
-                if c == "y":
-                    result = True
-                    break
-                elif c == "n":
-                    break
-    except KeyboardInterrupt:
-        result = False
-    return result
-
-
 def is_unsafe_target(name):
     n = name.rstrip("/") or "/"
     if n == "/" or n.split("/")[-1] in (".", ".."):
@@ -247,7 +166,7 @@ def remove_dir(name):
     if is_unsafe_target(name) or tree_has_protected(name):
         term.push_line(f"RM_FAILED: {name}")
         return
-    if not confirm_prompt(f"{name} NOT EMPTY. DELETE ALL? Y/N"):
+    if not tui.confirm_prompt(term, f"{name} NOT EMPTY. DELETE ALL? Y/N"):
         term.push_line("RM_CANCELED")
         return
     try:
@@ -387,7 +306,7 @@ def execute_command(line, pending_drop):
                 if drop_size > free_bytes + existing_size:
                     term.push_line("FILE IS HUGE")
                 elif exists:
-                    if confirm_prompt("FILE EXISTS. REPLACE? Y/N"):
+                    if tui.confirm_prompt(term, "FILE EXISTS. REPLACE? Y/N"):
                         receive_file(drop_name, drop_size)
                     else:
                         term.push_line("UPLOAD CANCELED")
@@ -405,7 +324,7 @@ def execute_command(line, pending_drop):
             for ln in HELP:
                 term.push_line(ln)
         else:
-            paginate_lines("HELP LIST", HELP)
+            tui.paginate_lines(term, "HELP LIST", HELP)
 
     elif raw == "led 1":
         led.value(1)
@@ -507,7 +426,7 @@ def execute_command(line, pending_drop):
                 term.push_line(format_entry(entry))
         else:
             formatted = [format_entry(e) for e in entries]
-            paginate_lines(get_short_path(), formatted)
+            tui.paginate_lines(term, get_short_path(), formatted)
 
     elif raw.startswith("mk -f ") or raw.startswith("mk -d "):
         parts = line.split()
@@ -523,7 +442,7 @@ def execute_command(line, pending_drop):
                         if mode == "-f":
                             target = name
                             if file_exists(name):
-                                if not confirm_prompt(f"{name} EXISTS. REPLACE? Y/N"):
+                                if not tui.confirm_prompt(term, f"{name} EXISTS. REPLACE? Y/N"):
                                     target = get_next_filename(name)
                             open(target, "w").close()
                         else:
@@ -624,7 +543,7 @@ def execute_command(line, pending_drop):
             else:
                 try:
                     gc.collect()
-                    lines = load_view_lines(fname, 36)
+                    lines = tui.load_view_lines(fname, 36)
                     if not lines:
                         term.push_line("EMPTY")
                     elif len(lines) <= 17:
@@ -632,7 +551,7 @@ def execute_command(line, pending_drop):
                             term.push_line(ln)
                     else:
                         header = fname if len(fname) <= 36 else (fname[:33] + "...")
-                        paginate_lines(header, lines)
+                        tui.paginate_lines(term, header, lines)
                     lines = None
                     gc.collect()
                 except UnicodeError:
@@ -706,6 +625,10 @@ def execute_command(line, pending_drop):
                 pass
             try:
                 os.remove("/history.py")
+            except Exception:
+                pass
+            try:
+                os.remove("/tui.py")
             except Exception:
                 pass
         except Exception:
