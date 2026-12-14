@@ -10,6 +10,7 @@ import runner
 from config import *
 from history import CmdHistory
 import tui
+import files
 
 boot = time.ticks_ms()
 
@@ -59,120 +60,6 @@ def longest_common_prefix(items):
             j += 1
         lcp = lcp[:j]
     return lcp
-
-
-def get_short_path():
-    cwd = os.getcwd()
-    if cwd == "/":
-        return "ROOT:/"
-    parts = [p for p in cwd.split("/") if p]
-    if len(parts) <= 2:
-        return "ROOT:/" + "/".join(parts)
-    return "ROOT:/.../" + parts[-2] + "/" + parts[-1]
-
-
-def is_protected(name):
-    return name.rstrip("/").split("/")[-1] in PROTECTED
-
-
-def file_exists(name):
-    try:
-        os.stat(name)
-        return True
-    except OSError:
-        return False
-
-
-def get_next_filename(name):
-    if "." in name and not name.startswith("."):
-        base, ext = name.rsplit(".", 1)
-        ext = "." + ext
-    else:
-        base = name
-        ext = ""
-    n = 2
-    while True:
-        candidate = f"{base}({n}){ext}"
-        if not file_exists(candidate):
-            return candidate
-        n += 1
-
-
-def format_entry(entry):
-    full_name = entry[0]
-    if entry[1] == 0x4000:
-        tag = "[DIR]"
-        name = full_name
-    else:
-        if "." in full_name and not full_name.startswith("."):
-            name, ext = full_name.rsplit(".", 1)
-            tag = f"[{ext[:4].upper()}]"
-        else:
-            name = full_name
-            tag = "[FILE]"
-
-    if len(name) > 20:
-        name = name[:17] + "..."
-
-    tag_padded = tag + " " * (7 - len(tag))
-
-    if entry[1] == 0x4000:
-        return f"{tag_padded}{name}/"
-    return f"{tag_padded}{name} ({entry[3]}B)"
-
-
-def is_unsafe_target(name):
-    n = name.rstrip("/") or "/"
-    if n == "/" or n.split("/")[-1] in (".", ".."):
-        return True
-    cwd = os.getcwd()
-    target = n if n.startswith("/") else cwd.rstrip("/") + "/" + n
-    return cwd == target or cwd.startswith(target + "/")
-
-
-def tree_has_protected(path):
-    for entry in list(os.ilistdir(path)):
-        if is_protected(entry[0]):
-            return True
-        if entry[1] == 0x4000 and tree_has_protected(path.rstrip("/") + "/" + entry[0]):
-            return True
-    return False
-
-
-def remove_tree(path):
-    base = path.rstrip("/")
-    for entry in list(os.ilistdir(path)):
-        full = base + "/" + entry[0]
-        if entry[1] == 0x4000:
-            remove_tree(full)
-        else:
-            os.remove(full)
-    os.rmdir(path)
-
-
-def remove_dir(name):
-    try:
-        os.rmdir(name)
-        return
-    except OSError:
-        pass
-    try:
-        if not (os.stat(name)[0] & 0x4000) or not os.listdir(name):
-            term.push_line(f"RM_FAILED: {name}")
-            return
-    except OSError:
-        term.push_line(f"RM_FAILED: {name}")
-        return
-    if is_unsafe_target(name) or tree_has_protected(name):
-        term.push_line(f"RM_FAILED: {name}")
-        return
-    if not tui.confirm_prompt(term, f"{name} NOT EMPTY. DELETE ALL? Y/N"):
-        term.push_line("RM_CANCELED")
-        return
-    try:
-        remove_tree(name)
-    except Exception:
-        term.push_line(f"RM_FAILED: {name}")
 
 
 def receive_file(fname, total):
@@ -291,7 +178,7 @@ def execute_command(line, pending_drop):
     if pending_drop is not None:
         drop_size, drop_name = pending_drop
         if raw == "upload " + drop_name.lower() and line[7:] == drop_name:
-            if is_protected(drop_name):
+            if files.is_protected(drop_name):
                 term.push_line("PROTECTED FILE")
                 return
             try:
@@ -390,17 +277,17 @@ def execute_command(line, pending_drop):
     elif raw == "ls" or raw.startswith("ls "):
         parts = raw.split()
         if len(parts) == 1:
-            entries = [e for e in os.ilistdir() if not is_protected(e[0])]
+            entries = [e for e in os.ilistdir() if not files.is_protected(e[0])]
         elif len(parts) == 2 and parts[1] == "-d":
-            entries = [e for e in os.ilistdir() if not is_protected(e[0]) and e[1] == 0x4000]
+            entries = [e for e in os.ilistdir() if not files.is_protected(e[0]) and e[1] == 0x4000]
         elif len(parts) == 2 and parts[1] == "-f":
-            entries = [e for e in os.ilistdir() if not is_protected(e[0]) and e[1] != 0x4000]
+            entries = [e for e in os.ilistdir() if not files.is_protected(e[0]) and e[1] != 0x4000]
         elif len(parts) == 3 and parts[1] == "-f":
             ext = parts[2].lstrip(".")
             if not ext:
                 entries = [
                     e for e in os.ilistdir()
-                    if not is_protected(e[0])
+                    if not files.is_protected(e[0])
                     and e[1] != 0x4000
                     and ("." not in e[0] or e[0].startswith("."))
                 ]
@@ -408,7 +295,7 @@ def execute_command(line, pending_drop):
                 suffix = "." + ext
                 entries = [
                     e for e in os.ilistdir()
-                    if not is_protected(e[0])
+                    if not files.is_protected(e[0])
                     and e[1] != 0x4000
                     and e[0].lower().endswith(suffix)
                 ]
@@ -418,15 +305,15 @@ def execute_command(line, pending_drop):
 
         entries.sort(key=lambda e: (0 if e[1] == 0x4000 else 1, e[0].lower()))
         if not entries:
-            term.push_line(get_short_path())
+            term.push_line(files.get_short_path())
             term.push_line("EMPTY")
         elif len(entries) <= 17:
-            term.push_line(get_short_path())
+            term.push_line(files.get_short_path())
             for entry in entries:
-                term.push_line(format_entry(entry))
+                term.push_line(files.format_entry(entry))
         else:
-            formatted = [format_entry(e) for e in entries]
-            tui.paginate_lines(term, get_short_path(), formatted)
+            formatted = [files.format_entry(e) for e in entries]
+            tui.paginate_lines(term, files.get_short_path(), formatted)
 
     elif raw.startswith("mk -f ") or raw.startswith("mk -d "):
         parts = line.split()
@@ -435,15 +322,15 @@ def execute_command(line, pending_drop):
         else:
             mode = parts[1].lower()
             for name in parts[2:]:
-                if len(name) > 20 or is_protected(name):
+                if len(name) > 20 or files.is_protected(name):
                     term.push_line(f"MK_FAILED: {name}")
                 else:
                     try:
                         if mode == "-f":
                             target = name
-                            if file_exists(name):
+                            if files.file_exists(name):
                                 if not tui.confirm_prompt(term, f"{name} EXISTS. REPLACE? Y/N"):
-                                    target = get_next_filename(name)
+                                    target = files.get_next_filename(name)
                             open(target, "w").close()
                         else:
                             os.mkdir(name)
@@ -457,14 +344,14 @@ def execute_command(line, pending_drop):
         else:
             mode = parts[1].lower()
             for name in parts[2:]:
-                if is_protected(name):
+                if files.is_protected(name):
                     term.push_line(f"RM_FAILED: {name}")
                     continue
                 try:
                     if mode == "-f":
                         os.remove(name)
                     else:
-                        remove_dir(name)
+                        files.remove_dir(term, name)
                 except Exception:
                     term.push_line(f"RM_FAILED: {name}")
 
@@ -475,7 +362,7 @@ def execute_command(line, pending_drop):
         else:
             name = parts[1].strip()
             text = parts[2].replace("\\n", "\n").replace("\\t", "\t")
-            if is_protected(name):
+            if files.is_protected(name):
                 term.push_line("WRITE_FAILED")
             else:
                 try:
@@ -496,14 +383,14 @@ def execute_command(line, pending_drop):
             dst_name = parts[2]
             fail_tag = "MV_FAILED" if is_move else "CP_FAILED"
             ok_tag = "FILE_MOVED" if is_move else "FILE_COPIED"
-            if is_protected(src_name) or is_protected(dst_name):
+            if files.is_protected(src_name) or files.is_protected(dst_name):
                 term.push_line(fail_tag)
             else:
                 try:
                     st = os.stat(src_name)
                     if st[0] & 0x4000:
                         term.push_line("NOT_A_FILE")
-                    elif not is_move and file_exists(dst_name):
+                    elif not is_move and files.file_exists(dst_name):
                         term.push_line("FILE_EXISTS")
                     else:
                         if not is_move:
@@ -531,14 +418,10 @@ def execute_command(line, pending_drop):
             term.push_line("MISSING_NAME")
         else:
             req_name = parts[1].strip()
-            fname = None
-            for entry in os.ilistdir():
-                if not (entry[1] & 0x4000) and entry[0] == req_name:
-                    fname = entry[0]
-                    break
+            fname = files.find_file(req_name)
             if fname is None:
                 term.push_line("FILE_NOT_FOUND")
-            elif is_protected(fname):
+            elif files.is_protected(fname):
                 term.push_line("PROTECTED FILE")
             else:
                 try:
@@ -568,14 +451,10 @@ def execute_command(line, pending_drop):
             term.push_line("MISSING_NAME")
         else:
             req_name = parts[1].strip()
-            fname = None
-            for entry in os.ilistdir():
-                if not (entry[1] & 0x4000) and entry[0] == req_name:
-                    fname = entry[0]
-                    break
+            fname = files.find_file(req_name)
             if fname is None:
                 term.push_line("FILE_NOT_FOUND")
-            elif is_protected(fname):
+            elif files.is_protected(fname):
                 term.push_line("PROTECTED FILE")
             else:
                 send_file(fname)
@@ -586,11 +465,7 @@ def execute_command(line, pending_drop):
             term.push_line("MISSING_NAME")
         else:
             req_name = parts[1].strip()
-            fname = None
-            for entry in os.ilistdir():
-                if not (entry[1] & 0x4000) and entry[0] == req_name:
-                    fname = entry[0]
-                    break
+            fname = files.find_file(req_name)
             if fname is None:
                 term.push_line("FILE_NOT_FOUND")
             else:
@@ -629,6 +504,10 @@ def execute_command(line, pending_drop):
                 pass
             try:
                 os.remove("/tui.py")
+            except Exception:
+                pass
+            try:
+                os.remove("/files.py")
             except Exception:
                 pass
         except Exception:

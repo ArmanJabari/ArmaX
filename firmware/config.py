@@ -1,4 +1,4 @@
-PROTECTED = ("main.py", "font8x8.py", "display.py", "terminal.py", "protocol.py", "runner.py", "config.py", "history.py", "tui.py")
+PROTECTED = ("main.py", "font8x8.py", "display.py", "terminal.py", "protocol.py", "runner.py", "config.py", "history.py", "tui.py", "files.py")
 
 COMMANDS = (
     "led 0",
