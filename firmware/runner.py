@@ -1,6 +1,7 @@
 import gc
 import time
 from protocol import *
+from cmdline import LineEditor
 
 
 def run_script(fname, disp, term):
@@ -72,6 +73,7 @@ def run_script(fname, disp, term):
             _run_print(prompt, end="")
         term.current_line = ""
         term.cursor_pos = 0
+        editor = LineEditor(term, script_mode=True)
         term.render(show_cursor=True, script_mode=True)
         while True:
             ev = read_event(40)
@@ -83,63 +85,25 @@ def run_script(fname, disp, term):
             kind, val = ev
             if kind == "SYNC":
                 term.render(show_cursor=True, script_mode=True, force=True)
-            elif kind == "CHAR":
-                s = term.current_line
-                p = term.cursor_pos
-                term.current_line = s[:p] + val + s[p:]
-                term.cursor_pos += 1
-                term.render(show_cursor=True, script_mode=True)
-            elif kind == "KEY":
-                if val == KEY_ESC:
-                    active_text = term.incoming_buf + term.current_line
-                    if active_text:
-                        term.push_line(active_text)
-                    term.incoming_buf = ""
-                    term.current_line = ""
-                    term.cursor_pos = 0
-                    raise KeyboardInterrupt
-                elif val == KEY_ENTER:
-                    result = term.current_line
-                    full_line = term.incoming_buf + result
-                    term.push_line(full_line)
-                    term.incoming_buf = ""
-                    term.current_line = ""
-                    term.cursor_pos = 0
-                    term.render(show_cursor=False)
-                    return result
-                elif val == KEY_BACKSPACE:
-                    if term.cursor_pos > 0:
-                        s = term.current_line
-                        p = term.cursor_pos
-                        term.current_line = s[:p - 1] + s[p:]
-                        term.cursor_pos -= 1
-                        term.render(show_cursor=True, script_mode=True)
-                elif val == KEY_DELETE:
-                    if term.cursor_pos < len(term.current_line):
-                        s = term.current_line
-                        p = term.cursor_pos
-                        term.current_line = s[:p] + s[p + 1:]
-                        term.render(show_cursor=True, script_mode=True)
-                elif val == KEY_LEFT:
-                    if term.cursor_pos > 0:
-                        term.cursor_pos -= 1
-                        term.render(show_cursor=True, script_mode=True)
-                elif val == KEY_RIGHT:
-                    if term.cursor_pos < len(term.current_line):
-                        term.cursor_pos += 1
-                        term.render(show_cursor=True, script_mode=True)
-                elif val == KEY_HOME:
-                    term.cursor_pos = 0
-                    term.render(show_cursor=True, script_mode=True)
-                elif val == KEY_END:
-                    term.cursor_pos = len(term.current_line)
-                    term.render(show_cursor=True, script_mode=True)
-                elif val == KEY_PGUP or val == KEY_WHEEL_UP:
-                    term.scroll_up(1)
-                    term.render(show_cursor=True, script_mode=True)
-                elif val == KEY_PGDN or val == KEY_WHEEL_DOWN:
-                    term.scroll_down(1)
-                    term.render(show_cursor=True, script_mode=True)
+            elif kind == "KEY" and val == KEY_ESC:
+                active_text = term.incoming_buf + term.current_line
+                if active_text:
+                    term.push_line(active_text)
+                term.incoming_buf = ""
+                term.current_line = ""
+                term.cursor_pos = 0
+                raise KeyboardInterrupt
+            elif kind == "KEY" and val == KEY_ENTER:
+                result = term.current_line
+                full_line = term.incoming_buf + result
+                term.push_line(full_line)
+                term.incoming_buf = ""
+                term.current_line = ""
+                term.cursor_pos = 0
+                term.render(show_cursor=False)
+                return result
+            else:
+                editor.handle(kind, val)
 
     env = {
         "__name__": "__main__",

@@ -12,6 +12,7 @@ from history import CmdHistory
 import tui
 import files
 import transfer
+import cmdline
 
 boot = time.ticks_ms()
 
@@ -25,42 +26,8 @@ stdout = sys.stdout.buffer
 disp = display.Display()
 term = terminal.Terminal(disp)
 cmd_history = CmdHistory()
-
-
-def is_all_upper(s):
-    has_upper = False
-    has_lower = False
-    for c in s:
-        if "A" <= c <= "Z":
-            has_upper = True
-        if "a" <= c <= "z":
-            has_lower = True
-    return has_upper and not has_lower
-
-
-def get_command_matches(prefix):
-    if not prefix:
-        return []
-    lp = prefix.lower()
-    upper_mode = is_all_upper(prefix)
-    matches = []
-    for cmd in COMMANDS:
-        if cmd.startswith(lp):
-            matches.append(cmd.upper() if upper_mode else cmd)
-    return matches
-
-
-def longest_common_prefix(items):
-    if not items:
-        return ""
-    lcp = items[0]
-    for item in items[1:]:
-        j = 0
-        limit = min(len(lcp), len(item))
-        while j < limit and lcp[j] == item[j]:
-            j += 1
-        lcp = lcp[:j]
-    return lcp
+completer = cmdline.TabCompleter()
+editor = cmdline.LineEditor(term, cmd_history, completer)
 
 
 def execute_command(line, pending_drop):
@@ -409,6 +376,10 @@ def execute_command(line, pending_drop):
                 os.remove("/transfer.py")
             except Exception:
                 pass
+            try:
+                os.remove("/cmdline.py")
+            except Exception:
+                pass
         except Exception:
             term.push_line("UPDATE_FAILED")
         else:
@@ -421,17 +392,7 @@ def execute_command(line, pending_drop):
         term.push_line("UNKNOWN_COMMAND")
 
 
-tab_active = False
-tab_base = ""
-tab_index = -1
 pending_drop = None
-
-
-def reset_tab():
-    global tab_active, tab_base, tab_index
-    tab_active = False
-    tab_base = ""
-    tab_index = -1
 
 
 term.render(force=True)
@@ -460,7 +421,7 @@ while True:
                 upper_prefix = len(cl) > 0 and cl[0] == "U"
                 pending_drop = (dsize, dname)
                 cmd_history.reset_browse()
-                reset_tab()
+                completer.reset()
                 term.current_line = ("UPLOAD " if upper_prefix else "upload ") + dname
                 term.cursor_pos = len(term.current_line)
                 term.scroll_offset = 0
@@ -468,113 +429,23 @@ while True:
             continue
 
         if kind == "CHAR":
-            s = term.current_line
-            p = term.cursor_pos
-            term.current_line = s[:p] + val + s[p:]
-            term.cursor_pos += 1
-            reset_tab()
-            term.render()
+            editor.handle(kind, val)
             continue
 
         if kind == "KEY":
-            if val == KEY_PGUP or val == KEY_WHEEL_UP:
-                term.scroll_up(1)
-                term.render()
-            elif val == KEY_PGDN or val == KEY_WHEEL_DOWN:
-                term.scroll_down(1)
-                term.render()
-            elif val == KEY_LEFT:
-                if term.cursor_pos > 0:
-                    term.cursor_pos -= 1
-                reset_tab()
-                term.render()
-            elif val == KEY_RIGHT:
-                if term.cursor_pos < len(term.current_line):
-                    term.cursor_pos += 1
-                reset_tab()
-                term.render()
-            elif val == KEY_HOME:
-                term.cursor_pos = 0
-                reset_tab()
-                term.render()
-            elif val == KEY_END:
-                term.cursor_pos = len(term.current_line)
-                reset_tab()
-                term.render()
-            elif val == KEY_UP:
-                recalled = cmd_history.prev(term.current_line)
-                if recalled is not None:
-                    term.current_line = recalled
-                    term.cursor_pos = len(recalled)
-                    reset_tab()
-                    term.render()
-            elif val == KEY_DOWN:
-                recalled = cmd_history.next(term.current_line)
-                if recalled is not None:
-                    term.current_line = recalled
-                    term.cursor_pos = len(recalled)
-                    reset_tab()
-                    term.render()
-            elif val == KEY_BACKSPACE:
-                if term.cursor_pos > 0:
-                    s = term.current_line
-                    p = term.cursor_pos
-                    term.current_line = s[:p - 1] + s[p:]
-                    term.cursor_pos -= 1
-                    reset_tab()
-                    term.render()
-            elif val == KEY_DELETE:
-                if term.cursor_pos < len(term.current_line):
-                    s = term.current_line
-                    p = term.cursor_pos
-                    term.current_line = s[:p] + s[p + 1:]
-                    reset_tab()
-                    term.render()
-            elif val == KEY_ESC:
+            if val == KEY_ESC:
                 pending_drop = None
                 cmd_history.reset_browse()
-                reset_tab()
+                completer.reset()
                 term.current_line = ""
                 term.cursor_pos = 0
                 term.render()
             elif val == KEY_TAB or val == KEY_SHIFT_TAB:
                 if pending_drop is None:
-                    shift = (val == KEY_SHIFT_TAB)
-                    if not tab_active:
-                        if term.current_line and term.cursor_pos == len(term.current_line):
-                            matches = get_command_matches(term.current_line)
-                            if len(matches) == 1:
-                                term.current_line = matches[0]
-                                term.cursor_pos = len(term.current_line)
-                            elif len(matches) > 1:
-                                lcp = longest_common_prefix(matches)
-                                if len(lcp) > len(term.current_line):
-                                    term.current_line = lcp
-                                    term.cursor_pos = len(lcp)
-                                    tab_base = lcp
-                                    tab_index = -1
-                                    tab_active = True
-                                else:
-                                    tab_base = term.current_line
-                                    tab_index = (len(matches) - 1) if shift else 0
-                                    term.current_line = matches[tab_index]
-                                    term.cursor_pos = len(term.current_line)
-                                    tab_active = True
-                    else:
-                        matches = get_command_matches(tab_base)
-                        if matches:
-                            if shift:
-                                tab_index = (len(matches) - 1) if tab_index <= 0 else (tab_index - 1)
-                            else:
-                                tab_index = 0 if tab_index < 0 else ((tab_index + 1) % len(matches))
-                            term.current_line = matches[tab_index]
-                            term.cursor_pos = len(term.current_line)
-                        else:
-                            reset_tab()
-                    term.render()
+                    editor.tab(val == KEY_SHIFT_TAB)
             elif val == KEY_ENTER:
                 cmd_history.reset_browse()
-                reset_tab()
+                completer.reset()
                 entered = term.current_line
                 active_drop = pending_drop
                 pending_drop = None
@@ -592,10 +463,12 @@ while True:
                 term.render(show_cursor=False)
                 execute_command(entered, active_drop if is_drop_cmd else None)
                 term.render()
+            else:
+                editor.handle(kind, val)
     except KeyboardInterrupt:
         pending_drop = None
         cmd_history.reset_browse()
-        reset_tab()
+        completer.reset()
         term.current_line = ""
         term.cursor_pos = 0
         term.render()
