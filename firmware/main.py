@@ -11,6 +11,7 @@ from config import *
 from history import CmdHistory
 import tui
 import files
+import transfer
 
 boot = time.ticks_ms()
 
@@ -62,112 +63,6 @@ def longest_common_prefix(items):
     return lcp
 
 
-def receive_file(fname, total):
-    drain_stdin()
-    sx, sy = term.render(uploading=True)
-    stdout.write(bytes((0xAA, 0x55, 0x03, sx & 0xFF, (sx >> 8) & 0xFF, sy & 0xFF)))
-    go = read_line_raw(3000)
-    if go != "PUT_GO":
-        term.push_line("UPLOAD FAILED")
-        return
-    f = None
-    try:
-        f = open(fname, "wb")
-        stdout.write(b"__put_ready__\n")
-        written = 0
-        ok = True
-        while written < total:
-            hex_str = read_line_raw(3000)
-            if hex_str is None:
-                ok = False
-                break
-            hex_str = hex_str.strip()
-            if not hex_str:
-                continue
-            raw_bytes = bytes.fromhex(hex_str)
-            f.write(raw_bytes)
-            written += len(raw_bytes)
-            stdout.write(b"__ack__\n")
-        f.close()
-        f = None
-        if ok and written == total:
-            stdout.write(b"__put_ok__\n")
-            term.push_line("UPLOAD WAS SUCCESSFUL")
-        else:
-            try:
-                os.remove(fname)
-            except Exception:
-                pass
-            stdout.write(b"__put_err__\n")
-            term.push_line("UPLOAD FAILED")
-    except Exception:
-        if f is not None:
-            try:
-                f.close()
-            except Exception:
-                pass
-        try:
-            os.remove(fname)
-        except Exception:
-            pass
-        stdout.write(b"__put_err__\n")
-        term.push_line("UPLOAD FAILED")
-
-
-def send_file(fname):
-    try:
-        st = os.stat(fname)
-        if st[0] & 0x4000:
-            term.push_line("NOT_A_FILE")
-            return
-        total = st[6]
-    except Exception:
-        term.push_line("FILE_NOT_FOUND")
-        return
-
-    drain_stdin()
-    sx, sy = term.render(downloading=True)
-    header = bytes((0xAA, 0x55, 0x04, sx & 0xFF, (sx >> 8) & 0xFF, sy & 0xFF))
-    meta = f"{total} {fname}\n".encode("ascii", "ignore")
-    stdout.write(header + meta)
-
-    go = read_line_raw(3000)
-    if go != "GET_GO":
-        term.push_line("DOWNLOAD FAILED")
-        return
-
-    f = None
-    try:
-        f = open(fname, "rb")
-        ok = True
-        while True:
-            chunk = f.read(64)
-            if not chunk:
-                break
-            hex_line = "".join(f"{b:02x}" for b in chunk) + "\n"
-            stdout.write(hex_line.encode("ascii"))
-            ack = read_line_raw(3000)
-            if ack != "__ack__":
-                ok = False
-                break
-        f.close()
-        f = None
-        if ok:
-            stdout.write(b"__get_ok__\n")
-            term.push_line("DOWNLOAD WAS SUCCESSFUL")
-        else:
-            stdout.write(b"__get_err__\n")
-            term.push_line("DOWNLOAD FAILED")
-    except Exception:
-        if f is not None:
-            try:
-                f.close()
-            except Exception:
-                pass
-        stdout.write(b"__get_err__\n")
-        term.push_line("DOWNLOAD FAILED")
-
-
 def execute_command(line, pending_drop):
     raw = line.strip().lower()
     line = line.strip()
@@ -194,11 +89,11 @@ def execute_command(line, pending_drop):
                     term.push_line("FILE IS HUGE")
                 elif exists:
                     if tui.confirm_prompt(term, "FILE EXISTS. REPLACE? Y/N"):
-                        receive_file(drop_name, drop_size)
+                        transfer.receive_file(term, drop_name, drop_size)
                     else:
                         term.push_line("UPLOAD CANCELED")
                 else:
-                    receive_file(drop_name, drop_size)
+                    transfer.receive_file(term, drop_name, drop_size)
             except Exception:
                 term.push_line("UPLOAD FAILED")
             return
@@ -457,7 +352,7 @@ def execute_command(line, pending_drop):
             elif files.is_protected(fname):
                 term.push_line("PROTECTED FILE")
             else:
-                send_file(fname)
+                transfer.send_file(term, fname)
 
     elif raw == "run" or raw.startswith("run "):
         parts = line.split(None, 1)
@@ -508,6 +403,10 @@ def execute_command(line, pending_drop):
                 pass
             try:
                 os.remove("/files.py")
+            except Exception:
+                pass
+            try:
+                os.remove("/transfer.py")
             except Exception:
                 pass
         except Exception:

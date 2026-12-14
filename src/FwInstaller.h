@@ -110,8 +110,9 @@ public:
             std::vector<unsigned char> historyData;
             std::vector<unsigned char> tuiData;
             std::vector<unsigned char> filesData;
+            std::vector<unsigned char> transferData;
             std::vector<unsigned char> mainData;
-            if (!LoadFirmwareFile("font8x8.py", fontData) || !LoadFirmwareFile("display.py", displayData) || !LoadFirmwareFile("terminal.py", terminalData) || !LoadFirmwareFile("protocol.py", protocolData) || !LoadFirmwareFile("runner.py", runnerData) || !LoadFirmwareFile("config.py", configData) || !LoadFirmwareFile("history.py", historyData) || !LoadFirmwareFile("tui.py", tuiData) || !LoadFirmwareFile("files.py", filesData) || !LoadFirmwareFile("main.py", mainData)) {
+            if (!LoadFirmwareFile("font8x8.py", fontData) || !LoadFirmwareFile("display.py", displayData) || !LoadFirmwareFile("terminal.py", terminalData) || !LoadFirmwareFile("protocol.py", protocolData) || !LoadFirmwareFile("runner.py", runnerData) || !LoadFirmwareFile("config.py", configData) || !LoadFirmwareFile("history.py", historyData) || !LoadFirmwareFile("tui.py", tuiData) || !LoadFirmwareFile("files.py", filesData) || !LoadFirmwareFile("transfer.py", transferData) || !LoadFirmwareFile("main.py", mainData)) {
                 ctx.status.store(FwStatus::NoFirmware);
                 CloseHandle(hSerial);
                 return INVALID_HANDLE_VALUE;
@@ -119,7 +120,7 @@ public:
 
             ctx.status.store(FwStatus::Installing);
 
-            if (UploadFirmwareFiles(hSerial, fontData, displayData, terminalData, protocolData, runnerData, configData, historyData, tuiData, filesData, mainData)) {
+            if (UploadFirmwareFiles(hSerial, fontData, displayData, terminalData, protocolData, runnerData, configData, historyData, tuiData, filesData, transferData, mainData)) {
                 for (int attempt = 0; attempt < 12; attempt++) {
                     if (TryIdentify(hSerial)) {
                         ConfigurePort(hSerial, true);
@@ -494,7 +495,7 @@ private:
         return ExecRawCommand(hSerial, "f.flush(); f.close()");
     }
 
-    static bool UploadFirmwareFiles(HANDLE hSerial, const std::vector<unsigned char>& fontData, const std::vector<unsigned char>& displayData, const std::vector<unsigned char>& terminalData, const std::vector<unsigned char>& protocolData, const std::vector<unsigned char>& runnerData, const std::vector<unsigned char>& configData, const std::vector<unsigned char>& historyData, const std::vector<unsigned char>& tuiData, const std::vector<unsigned char>& filesData, const std::vector<unsigned char>& mainData) {
+    static bool UploadFirmwareFiles(HANDLE hSerial, const std::vector<unsigned char>& fontData, const std::vector<unsigned char>& displayData, const std::vector<unsigned char>& terminalData, const std::vector<unsigned char>& protocolData, const std::vector<unsigned char>& runnerData, const std::vector<unsigned char>& configData, const std::vector<unsigned char>& historyData, const std::vector<unsigned char>& tuiData, const std::vector<unsigned char>& filesData, const std::vector<unsigned char>& transferData, const std::vector<unsigned char>& mainData) {
         if (!EnterRawRepl(hSerial))
             return false;
 
@@ -523,6 +524,9 @@ private:
             return false;
 
         if (!UploadSingleRaw(hSerial, "files.py", filesData))
+            return false;
+
+        if (!UploadSingleRaw(hSerial, "transfer.py", transferData))
             return false;
 
         if (!UploadSingleRaw(hSerial, "main.py", mainData))
