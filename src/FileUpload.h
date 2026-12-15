@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "SerialIO.h"
+
 class FileUpload {
 public:
     enum class Event {
@@ -125,73 +127,6 @@ private:
     std::string fileName;
     uint64_t fileSize;
 
-    static void SetBlockingTimeouts(HANDLE hSerial, bool blocking) {
-        COMMTIMEOUTS timeouts = { 0 };
-        if (blocking) {
-            timeouts.ReadIntervalTimeout = 10;
-            timeouts.ReadTotalTimeoutConstant = 40;
-            timeouts.ReadTotalTimeoutMultiplier = 0;
-            timeouts.WriteTotalTimeoutConstant = 500;
-            timeouts.WriteTotalTimeoutMultiplier = 0;
-        } else {
-            timeouts.ReadIntervalTimeout = MAXDWORD;
-        }
-        SetCommTimeouts(hSerial, &timeouts);
-    }
-
-    bool WriteAll(HANDLE hSerial, const std::string& data, bool& disconnected) {
-        DWORD totalWritten = 0;
-        DWORD totalSize = static_cast<DWORD>(data.size());
-        while (totalWritten < totalSize && !stopRequested.load()) {
-            DWORD errors = 0;
-            COMSTAT stat;
-            if (!ClearCommError(hSerial, &errors, &stat)) {
-                disconnected = true;
-                return false;
-            }
-            DWORD written = 0;
-            if (!WriteFile(hSerial, data.data() + totalWritten, totalSize - totalWritten, &written, NULL)) {
-                disconnected = true;
-                return false;
-            }
-            if (written == 0)
-                return false;
-            totalWritten += written;
-        }
-        return totalWritten == totalSize;
-    }
-
-    bool ReadLine(HANDLE hSerial, ULONGLONG maxWaitMs, std::string& outLine, bool& disconnected) {
-        outLine.clear();
-        ULONGLONG start = GetTickCount64();
-        char ch = 0;
-
-        while (!stopRequested.load() && (GetTickCount64() - start < maxWaitMs)) {
-            DWORD errors = 0;
-            COMSTAT stat;
-            if (!ClearCommError(hSerial, &errors, &stat)) {
-                disconnected = true;
-                return false;
-            }
-
-            DWORD bytesRead = 0;
-            if (!ReadFile(hSerial, &ch, 1, &bytesRead, NULL)) {
-                disconnected = true;
-                return false;
-            }
-
-            if (bytesRead > 0) {
-                if (ch == '\n') {
-                    if (!outLine.empty() && outLine.back() == '\r')
-                        outLine.pop_back();
-                    return true;
-                }
-                outLine.push_back(ch);
-            }
-        }
-        return false;
-    }
-
     void RunUpload(HANDLE hSerial) {
         std::string pathCopy;
         {
@@ -201,13 +136,13 @@ private:
         }
 
         bool disconnected = false;
-        SetBlockingTimeouts(hSerial, true);
+        SerialIO::SetBlockingTimeouts(hSerial, true);
         PurgeComm(hSerial, PURGE_RXCLEAR | PURGE_TXCLEAR);
 
         std::ifstream file(pathCopy, std::ios::binary);
         if (!file.is_open()) {
-            WriteAll(hSerial, "PUT_ABORT\n", disconnected);
-            SetBlockingTimeouts(hSerial, false);
+            SerialIO::WriteAll(hSerial, "PUT_ABORT\n", disconnected, stopRequested);
+            SerialIO::SetBlockingTimeouts(hSerial, false);
             uploading.store(false);
             if (!stopRequested.load())
                 pendingEvent.store(disconnected ? Event::Disconnected : Event::Done);
@@ -217,9 +152,9 @@ private:
         std::vector<unsigned char> data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         file.close();
 
-        if (WriteAll(hSerial, "PUT_GO\n", disconnected)) {
+        if (SerialIO::WriteAll(hSerial, "PUT_GO\n", disconnected, stopRequested)) {
             std::string resp;
-            if (ReadLine(hSerial, 2500, resp, disconnected) && resp == "__put_ready__") {
+            if (SerialIO::ReadLine(hSerial, 2500, resp, disconnected, stopRequested) && resp == "__put_ready__") {
                 bool transferOk = true;
                 const size_t chunkSize = 64;
                 char hexPair[3];
@@ -237,13 +172,13 @@ private:
                     }
                     line.push_back('\n');
 
-                    if (!WriteAll(hSerial, line, disconnected)) {
+                    if (!SerialIO::WriteAll(hSerial, line, disconnected, stopRequested)) {
                         transferOk = false;
                         break;
                     }
 
                     std::string ack;
-                    if (!ReadLine(hSerial, 2500, ack, disconnected) || ack != "__ack__") {
+                    if (!SerialIO::ReadLine(hSerial, 2500, ack, disconnected, stopRequested) || ack != "__ack__") {
                         transferOk = false;
                         break;
                     }
@@ -251,12 +186,12 @@ private:
 
                 if (transferOk && !stopRequested.load() && !disconnected) {
                     std::string finalResp;
-                    ReadLine(hSerial, 3000, finalResp, disconnected);
+                    SerialIO::ReadLine(hSerial, 3000, finalResp, disconnected, stopRequested);
                 }
             }
         }
 
-        SetBlockingTimeouts(hSerial, false);
+        SerialIO::SetBlockingTimeouts(hSerial, false);
         uploading.store(false);
 
         if (stopRequested.load())
