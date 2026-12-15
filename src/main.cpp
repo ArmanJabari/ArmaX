@@ -20,34 +20,8 @@
 #include "FwInstaller.h"
 #include "FileUpload.h"
 #include "FileDownload.h"
-
-static const int             BASE_WIDTH = 320;
-static const int             BASE_HEIGHT = 240;
-static const int             FB_ROW_BYTES = 40;
-static const int             FB_SIZE = 9600;
-
-static const uint8_t         PKT_OUT_PREFIX = 0xF1;
-static const uint8_t         PKT_OUT_CHAR = 0x11;
-static const uint8_t         PKT_OUT_KEY = 0x12;
-static const uint8_t         PKT_OUT_DROP = 0x13;
-static const uint8_t         PKT_OUT_SYNC = 0x14;
-
-static const uint8_t         KEY_ENTER = 0x21;
-static const uint8_t         KEY_BACKSPACE = 0x22;
-static const uint8_t         KEY_TAB = 0x23;
-static const uint8_t         KEY_SHIFT_TAB = 0x24;
-static const uint8_t         KEY_LEFT = 0x25;
-static const uint8_t         KEY_RIGHT = 0x26;
-static const uint8_t         KEY_UP = 0x27;
-static const uint8_t         KEY_DOWN = 0x28;
-static const uint8_t         KEY_HOME = 0x29;
-static const uint8_t         KEY_END = 0x2A;
-static const uint8_t         KEY_ESC = 0x2B;
-static const uint8_t         KEY_PGUP = 0x2C;
-static const uint8_t         KEY_PGDN = 0x2D;
-static const uint8_t         KEY_DELETE = 0x2E;
-static const uint8_t         KEY_WHEEL_UP = 0x2F;
-static const uint8_t         KEY_WHEEL_DOWN = 0x30;
+#include "Protocol.h"
+#include "FrameParser.h"
 
 static LPDIRECT3D9           g_pD3D = NULL;
 static LPDIRECT3DDEVICE9     g_pd3dDevice = NULL;
@@ -339,18 +313,6 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProc(hWnd, msg, wParam, lParam);
 }
 
-enum class RxState {
-    WaitMagic1,
-    WaitMagic2,
-    WaitCmd,
-    DirtyCount,
-    DirtyRowIndex,
-    DirtyRowData,
-    FullFrameData,
-    UploadPos,
-    DownloadInfo
-};
-
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
     ImGui_ImplWin32_EnableDpiAwareness();
 
@@ -423,18 +385,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     const D3DCOLOR clear_col = D3DCOLOR_RGBA(15, 15, 15, 255);
 
-    uint8_t framebuffer[FB_SIZE];
-    memset(framebuffer, 0, sizeof(framebuffer));
-    bool fbDirty = true;
-
-    RxState rxState = RxState::WaitMagic1;
-    int rxDirtyLeft = 0;
-    int rxRowIndex = 0;
-    int rxBytePos = 0;
-    uint8_t rxUploadBuf[3] = { 0, 0, 0 };
-    std::string rxDownloadLine;
-    int uploadSpinnerX = 88;
-    int uploadSpinnerY = 8;
+    FrameParser parser;
 
     std::string connectedPort = "";
     HANDLE hSerial = INVALID_HANDLE_VALUE;
@@ -453,20 +404,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     int menuEnterSkipFrames = 0;
     FwStatus prevFwStatus = FwStatus::Finding;
 
-    auto resetRx = [&]() {
-        rxState = RxState::WaitMagic1;
-        rxDirtyLeft = 0;
-        rxRowIndex = 0;
-        rxBytePos = 0;
-        rxDownloadLine.clear();
-    };
-
     auto disconnect = [&]() {
         fileUpload.Reset();
         fileDownload.Reset();
-        resetRx();
-        memset(framebuffer, 0, sizeof(framebuffer));
-        fbDirty = true;
+        parser.Reset();
+        parser.ClearFramebuffer();
         if (hSerial != INVALID_HANDLE_VALUE) {
             CloseHandle(hSerial);
             hSerial = INVALID_HANDLE_VALUE;
@@ -534,7 +476,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                     Sleep(10);
                     continue;
                 }
-                fbDirty = true;
+                parser.MarkDirty();
             }
             g_DeviceLost = false;
         }
@@ -547,7 +489,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 g_DeviceLost = true;
                 continue;
             }
-            fbDirty = true;
+            parser.MarkDirty();
         }
 
         if (!g_DroppedFilePath.empty()) {
@@ -578,9 +520,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 pendingPort.clear();
                 fileUpload.Reset();
                 fileDownload.Reset();
-                resetRx();
-                memset(framebuffer, 0, sizeof(framebuffer));
-                fbDirty = true;
+                parser.Reset();
+                parser.ClearFramebuffer();
                 uint8_t syncPkt[2] = { PKT_OUT_PREFIX, PKT_OUT_SYNC };
                 sendBytes(syncPkt, 2);
             }
@@ -615,118 +556,29 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
                         for (DWORD i = 0; i < bytesRead; i++) {
                             uint8_t b = chunk[i];
-                            switch (rxState) {
-                                case RxState::WaitMagic1:
-                                    if (b == 0xAA)
-                                        rxState = RxState::WaitMagic2;
-                                    break;
-                                case RxState::WaitMagic2:
-                                    if (b == 0x55)
-                                        rxState = RxState::WaitCmd;
-                                    else if (b != 0xAA)
-                                        rxState = RxState::WaitMagic1;
-                                    break;
-                                case RxState::WaitCmd:
-                                    if (b == 0x01) {
-                                        rxState = RxState::DirtyCount;
-                                    } else if (b == 0x02) {
-                                        rxBytePos = 0;
-                                        rxState = RxState::FullFrameData;
-                                    } else if (b == 0x03) {
-                                        rxBytePos = 0;
-                                        rxState = RxState::UploadPos;
-                                    } else if (b == 0x04) {
-                                        rxBytePos = 0;
-                                        rxDownloadLine.clear();
-                                        rxState = RxState::DownloadInfo;
+                            switch (parser.Feed(b)) {
+                                case FrameParser::Event::UploadRequested:
+                                    if (fileUpload.StartUpload(hSerial)) {
+                                        transferStarted = true;
                                     } else {
-                                        rxState = (b == 0xAA) ? RxState::WaitMagic2 : RxState::WaitMagic1;
+                                        const char* abortCmd = "PUT_ABORT\n";
+                                        sendBytes(abortCmd, (DWORD)strlen(abortCmd));
                                     }
                                     break;
-                                case RxState::DirtyCount:
-                                    if (b == 0 || b > BASE_HEIGHT) {
-                                        rxState = RxState::WaitMagic1;
+                                case FrameParser::Event::DownloadRequested:
+                                    if (fileDownload.StartDownload(hSerial, parser.DownloadName(), parser.DownloadSize())) {
+                                        transferStarted = true;
                                     } else {
-                                        rxDirtyLeft = b;
-                                        rxState = RxState::DirtyRowIndex;
+                                        const char* abortCmd = "GET_ABORT\n";
+                                        sendBytes(abortCmd, (DWORD)strlen(abortCmd));
                                     }
                                     break;
-                                case RxState::DirtyRowIndex:
-                                    rxRowIndex = b;
-                                    rxBytePos = 0;
-                                    rxState = RxState::DirtyRowData;
+                                case FrameParser::Event::DownloadInvalid: {
+                                    const char* abortCmd = "GET_ABORT\n";
+                                    sendBytes(abortCmd, (DWORD)strlen(abortCmd));
                                     break;
-                                case RxState::DirtyRowData:
-                                    if (rxRowIndex < BASE_HEIGHT)
-                                        framebuffer[rxRowIndex * FB_ROW_BYTES + rxBytePos] = b;
-                                    rxBytePos++;
-                                    if (rxBytePos >= FB_ROW_BYTES) {
-                                        fbDirty = true;
-                                        rxDirtyLeft--;
-                                        rxState = (rxDirtyLeft > 0) ? RxState::DirtyRowIndex : RxState::WaitMagic1;
-                                    }
-                                    break;
-                                case RxState::FullFrameData:
-                                    framebuffer[rxBytePos++] = b;
-                                    if (rxBytePos >= FB_SIZE) {
-                                        fbDirty = true;
-                                        rxState = RxState::WaitMagic1;
-                                    }
-                                    break;
-                                case RxState::UploadPos:
-                                    rxUploadBuf[rxBytePos++] = b;
-                                    if (rxBytePos >= 3) {
-                                        uploadSpinnerX = (int)rxUploadBuf[0] | ((int)rxUploadBuf[1] << 8);
-                                        uploadSpinnerY = (int)rxUploadBuf[2];
-                                        rxState = RxState::WaitMagic1;
-                                        if (fileUpload.StartUpload(hSerial)) {
-                                            transferStarted = true;
-                                        } else {
-                                            const char* abortCmd = "PUT_ABORT\n";
-                                            sendBytes(abortCmd, (DWORD)strlen(abortCmd));
-                                        }
-                                    }
-                                    break;
-                                case RxState::DownloadInfo:
-                                    if (rxBytePos < 3) {
-                                        rxUploadBuf[rxBytePos++] = b;
-                                    } else if (b == '\n') {
-                                        uploadSpinnerX = (int)rxUploadBuf[0] | ((int)rxUploadBuf[1] << 8);
-                                        uploadSpinnerY = (int)rxUploadBuf[2];
-                                        rxState = RxState::WaitMagic1;
-
-                                        size_t sp = rxDownloadLine.find(' ');
-                                        bool valid = false;
-                                        uint64_t dlSize = 0;
-                                        std::string dlName;
-                                        if (sp != std::string::npos) {
-                                            std::string szStr = rxDownloadLine.substr(0, sp);
-                                            dlName = rxDownloadLine.substr(sp + 1);
-                                            if (!szStr.empty() && !dlName.empty()) {
-                                                char* endPtr = nullptr;
-                                                dlSize = strtoull(szStr.c_str(), &endPtr, 10);
-                                                if (endPtr == szStr.c_str() + szStr.size())
-                                                    valid = true;
-                                            }
-                                        }
-                                        rxDownloadLine.clear();
-
-                                        if (valid && fileDownload.StartDownload(hSerial, dlName, dlSize)) {
-                                            transferStarted = true;
-                                        } else {
-                                            const char* abortCmd = "GET_ABORT\n";
-                                            sendBytes(abortCmd, (DWORD)strlen(abortCmd));
-                                        }
-                                    } else if (b != '\r') {
-                                        if (rxDownloadLine.size() < 260) {
-                                            rxDownloadLine.push_back((char)b);
-                                        } else {
-                                            rxDownloadLine.clear();
-                                            rxState = RxState::WaitMagic1;
-                                            const char* abortCmd = "GET_ABORT\n";
-                                            sendBytes(abortCmd, (DWORD)strlen(abortCmd));
-                                        }
-                                    }
+                                }
+                                case FrameParser::Event::None:
                                     break;
                             }
                             if (transferStarted)
@@ -882,9 +734,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             }
         }
 
-        if (hSerial != INVALID_HANDLE_VALUE && fbDirty) {
-            UpdateDisplayTexture(framebuffer);
-            fbDirty = false;
+        if (hSerial != INVALID_HANDLE_VALUE && parser.IsDirty()) {
+            UpdateDisplayTexture(parser.Framebuffer());
+            parser.ClearDirty();
         }
 
         int renderScale = (int)(g_d3dpp.BackBufferWidth / BASE_WIDTH);
@@ -978,7 +830,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
 
                 if (fileUpload.IsUploading() || fileDownload.IsDownloading()) {
-                    ImVec2 sp(floorf(p0.x + uploadSpinnerX * scale), floorf(p0.y + uploadSpinnerY * scale));
+                    ImVec2 sp(floorf(p0.x + parser.SpinnerX() * scale), floorf(p0.y + parser.SpinnerY() * scale));
                     DrawSpinner(dl, sp, scale, white, 6.0f);
                 }
             }
