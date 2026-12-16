@@ -21,6 +21,14 @@ public:
         Disconnected
     };
 
+    enum class StageResult {
+        Ok,
+        NotFound,
+        IsDirectory,
+        Busy,
+        Failed
+    };
+
     FileUpload()
         : uploading(false),
           stopRequested(false),
@@ -58,26 +66,28 @@ public:
         return pendingEvent.exchange(Event::None);
     }
 
-    bool StageFile(const char* path, uint64_t& outSize, std::string& outName) {
+    StageResult StageFile(const char* path, uint64_t& outSize, std::string& outName) {
         if (!path || IsUploading())
-            return false;
+            return StageResult::Busy;
 
         DWORD attrs = GetFileAttributesA(path);
-        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))
-            return false;
+        if (attrs == INVALID_FILE_ATTRIBUTES)
+            return StageResult::NotFound;
+        if (attrs & FILE_ATTRIBUTE_DIRECTORY)
+            return StageResult::IsDirectory;
 
         std::string full(path);
         size_t slash = full.find_last_of("\\/");
         std::string name = (slash == std::string::npos) ? full : full.substr(slash + 1);
         if (name.empty())
-            return false;
+            return StageResult::NotFound;
 
         std::ifstream f(full, std::ios::binary | std::ios::ate);
         if (!f.is_open())
-            return false;
+            return StageResult::Failed;
         std::streamoff sz = f.tellg();
         if (sz < 0)
-            return false;
+            return StageResult::Failed;
         uint64_t sizeVal = static_cast<uint64_t>(sz);
         f.close();
 
@@ -91,7 +101,7 @@ public:
 
         outSize = sizeVal;
         outName = name;
-        return true;
+        return StageResult::Ok;
     }
 
     bool StartUpload(HANDLE hSerial) {

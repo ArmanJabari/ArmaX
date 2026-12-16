@@ -12,6 +12,8 @@ static const uint8_t         PKT_OUT_CHAR = 0x11;
 static const uint8_t         PKT_OUT_KEY = 0x12;
 static const uint8_t         PKT_OUT_DROP = 0x13;
 static const uint8_t         PKT_OUT_SYNC = 0x14;
+static const uint8_t         PKT_OUT_FILEINFO = 0x16;
+static const uint8_t         PKT_OUT_PATHERR = 0x17;
 
 static const uint8_t         KEY_ENTER = 0x21;
 static const uint8_t         KEY_BACKSPACE = 0x22;
@@ -36,3 +38,4 @@ static const uint8_t         FRAME_CMD_DIRTY = 0x01;
 static const uint8_t         FRAME_CMD_FULL = 0x02;
 static const uint8_t         FRAME_CMD_UPLOAD = 0x03;
 static const uint8_t         FRAME_CMD_DOWNLOAD = 0x04;
+static const uint8_t         FRAME_CMD_PATH = 0x05;

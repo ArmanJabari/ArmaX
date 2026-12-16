@@ -15,40 +15,38 @@ sensor_temp = machine.ADC(4)
 conversion_factor = 3.3 / 65535
 
 
-def execute_command(line, pending_drop, disp, term):
+def upload_file(term, size, name):
+    if files.is_protected(name):
+        term.push_line("PROTECTED FILE")
+        return
+    try:
+        st = os.statvfs("/")
+        free_bytes = st[0] * st[3]
+        try:
+            existing_size = os.stat(name)[6]
+            exists = True
+        except Exception:
+            existing_size = 0
+            exists = False
+        if size > free_bytes + existing_size:
+            term.push_line("FILE IS HUGE")
+        elif exists:
+            if tui.confirm_prompt(term, "FILE EXISTS. REPLACE? Y/N"):
+                transfer.receive_file(term, name, size)
+            else:
+                term.push_line("UPLOAD CANCELED")
+        else:
+            transfer.receive_file(term, name, size)
+    except Exception:
+        term.push_line("UPLOAD FAILED")
+
+
+def execute_command(line, disp, term):
     raw = line.strip().lower()
     line = line.strip()
 
     if not raw:
         return
-
-    if pending_drop is not None:
-        drop_size, drop_name = pending_drop
-        if raw == "upload " + drop_name.lower() and line[7:] == drop_name:
-            if files.is_protected(drop_name):
-                term.push_line("PROTECTED FILE")
-                return
-            try:
-                st = os.statvfs("/")
-                free_bytes = st[0] * st[3]
-                try:
-                    existing_size = os.stat(drop_name)[6]
-                    exists = True
-                except Exception:
-                    existing_size = 0
-                    exists = False
-                if drop_size > free_bytes + existing_size:
-                    term.push_line("FILE IS HUGE")
-                elif exists:
-                    if tui.confirm_prompt(term, "FILE EXISTS. REPLACE? Y/N"):
-                        transfer.receive_file(term, drop_name, drop_size)
-                    else:
-                        term.push_line("UPLOAD CANCELED")
-                else:
-                    transfer.receive_file(term, drop_name, drop_size)
-            except Exception:
-                term.push_line("UPLOAD FAILED")
-            return
 
     if raw == "clear":
         term.clear_history()
@@ -290,6 +288,15 @@ def execute_command(line, pending_drop, disp, term):
                     term.push_line("FILE_TOO_LARGE")
                 except Exception:
                     term.push_line("VIEW_FAILED")
+
+    elif raw == "upload" or raw.startswith("upload "):
+        parts = line.split(None, 1)
+        if len(parts) < 2 or not parts[1].strip():
+            term.push_line("MISSING_PATH")
+        else:
+            info = transfer.query_path(term, parts[1].strip())
+            if info is not None:
+                upload_file(term, info[0], info[1])
 
     elif raw == "download" or raw.startswith("download "):
         parts = line.split(None, 1)

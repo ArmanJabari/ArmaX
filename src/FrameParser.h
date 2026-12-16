@@ -13,7 +13,9 @@ public:
         None,
         UploadRequested,
         DownloadRequested,
-        DownloadInvalid
+        DownloadInvalid,
+        PathRequested,
+        PathInvalid
     };
 
     FrameParser()
@@ -37,6 +39,7 @@ public:
         rowIndex = 0;
         bytePos = 0;
         downloadLine.clear();
+        pathLine.clear();
     }
 
     void ClearFramebuffer() {
@@ -53,6 +56,7 @@ public:
     int SpinnerY() const { return spinnerY; }
     const std::string& DownloadName() const { return downloadName; }
     uint64_t DownloadSize() const { return downloadSize; }
+    const std::string& PathText() const { return pathText; }
 
     Event Feed(uint8_t b) {
         switch (state) {
@@ -79,6 +83,9 @@ public:
                     bytePos = 0;
                     downloadLine.clear();
                     state = State::DownloadInfo;
+                } else if (b == FRAME_CMD_PATH) {
+                    pathLine.clear();
+                    state = State::PathLine;
                 } else {
                     state = (b == FRAME_MAGIC1) ? State::WaitMagic2 : State::WaitMagic1;
                 }
@@ -160,6 +167,22 @@ public:
                     }
                 }
                 break;
+            case State::PathLine:
+                if (b == '\n') {
+                    state = State::WaitMagic1;
+                    pathText = pathLine;
+                    pathLine.clear();
+                    return pathText.empty() ? Event::PathInvalid : Event::PathRequested;
+                } else if (b != '\r') {
+                    if (pathLine.size() < 260) {
+                        pathLine.push_back((char)b);
+                    } else {
+                        pathLine.clear();
+                        state = State::WaitMagic1;
+                        return Event::PathInvalid;
+                    }
+                }
+                break;
         }
         return Event::None;
     }
@@ -174,7 +197,8 @@ private:
         DirtyRowData,
         FullFrameData,
         UploadPos,
-        DownloadInfo
+        DownloadInfo,
+        PathLine
     };
 
     void SetSpinnerFromBuf() {
@@ -193,5 +217,7 @@ private:
     std::string downloadLine;
     std::string downloadName;
     uint64_t downloadSize;
+    std::string pathLine;
+    std::string pathText;
     uint8_t framebuffer[FB_SIZE];
 };

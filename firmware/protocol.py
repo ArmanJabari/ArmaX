@@ -97,12 +97,20 @@ def read_event(timeout_ms=40):
         elif ptype == 0x13:
             raw = read_line_raw(500)
             if raw:
+                return ("DROP", raw)
+        elif ptype == 0x16:
+            raw = read_line_raw(500)
+            if raw:
                 parts = raw.split(" ", 1)
-                if len(parts) == 2:
+                if len(parts) == 2 and parts[1]:
                     try:
-                        return ("DROP", (int(parts[0]), parts[1]))
+                        return ("FILEINFO", (int(parts[0]), parts[1]))
                     except Exception:
                         pass
+        elif ptype == 0x17:
+            code = read_byte_timeout(100)
+            if code >= 0:
+                return ("PATHERR", code)
         elif ptype == 0x14:
             return ("SYNC", None)
         elif ptype == 0x15:

@@ -1,5 +1,33 @@
 import os
+import time
 from protocol import *
+
+PATH_ERRORS = {
+    1: "FILE_NOT_FOUND",
+    2: "SELECT_A_FILE",
+    3: "UPLOAD FAILED",
+    4: "BAD_NAME",
+}
+
+
+def query_path(term, path):
+    drain_stdin()
+    stdout.write(b"\xAA\x55\x05" + path.encode("ascii", "ignore") + b"\n")
+    start = time.ticks_ms()
+    while time.ticks_diff(time.ticks_ms(), start) < 3000:
+        ev = read_event(50)
+        if ev is None:
+            continue
+        kind, val = ev
+        if kind == "FILEINFO":
+            return val
+        if kind == "PATHERR":
+            term.push_line(PATH_ERRORS.get(val, "UPLOAD FAILED"))
+            return None
+        if kind == "SYNC":
+            term.render(force=True)
+    term.push_line("NO_RESPONSE")
+    return None
 
 
 def receive_file(term, fname, total):

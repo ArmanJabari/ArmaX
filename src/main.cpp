@@ -22,6 +22,7 @@
 #include "FileDownload.h"
 #include "Protocol.h"
 #include "FrameParser.h"
+#include "PathQuery.h"
 
 static LPDIRECT3D9           g_pD3D = NULL;
 static LPDIRECT3DDEVICE9     g_pd3dDevice = NULL;
@@ -386,6 +387,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     const D3DCOLOR clear_col = D3DCOLOR_RGBA(15, 15, 15, 255);
 
     FrameParser parser;
+    std::string lastDroppedPath;
 
     std::string connectedPort = "";
     HANDLE hSerial = INVALID_HANDLE_VALUE;
@@ -496,18 +498,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             std::string dropped = g_DroppedFilePath;
             g_DroppedFilePath.clear();
             if (hSerial != INVALID_HANDLE_VALUE && !fileUpload.IsUploading() && !fileDownload.IsDownloading()) {
-                uint64_t fSize = 0;
-                std::string fName;
-                if (fileUpload.StageFile(dropped.c_str(), fSize, fName)) {
-                    std::string pkt;
-                    pkt.push_back((char)PKT_OUT_PREFIX);
-                    pkt.push_back((char)PKT_OUT_DROP);
-                    pkt += std::to_string(fSize);
-                    pkt.push_back(' ');
-                    pkt += fName;
-                    pkt.push_back('\n');
-                    sendBytes(pkt.data(), (DWORD)pkt.size());
-                }
+                lastDroppedPath = dropped;
+                std::string pkt = PathQuery::BuildDropPath(dropped);
+                sendBytes(pkt.data(), (DWORD)pkt.size());
             }
         }
 
@@ -576,6 +569,34 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                                 case FrameParser::Event::DownloadInvalid: {
                                     const char* abortCmd = "GET_ABORT\n";
                                     sendBytes(abortCmd, (DWORD)strlen(abortCmd));
+                                    break;
+                                }
+                                case FrameParser::Event::PathRequested: {
+                                    std::string fullPath = PathQuery::Resolve(parser.PathText(), lastDroppedPath);
+                                    uint64_t fSize = 0;
+                                    std::string fName;
+                                    FileUpload::StageResult sr = fullPath.empty()
+                                        ? FileUpload::StageResult::NotFound
+                                        : fileUpload.StageFile(fullPath.c_str(), fSize, fName);
+                                    std::string reply;
+                                    if (sr == FileUpload::StageResult::Ok) {
+                                        if (PathQuery::IsPlainAscii(fName))
+                                            reply = PathQuery::BuildFileInfo(fSize, fName);
+                                        else
+                                            reply = PathQuery::BuildPathErr(PathQuery::ErrBadName);
+                                    } else if (sr == FileUpload::StageResult::NotFound) {
+                                        reply = PathQuery::BuildPathErr(PathQuery::ErrNotFound);
+                                    } else if (sr == FileUpload::StageResult::IsDirectory) {
+                                        reply = PathQuery::BuildPathErr(PathQuery::ErrIsDirectory);
+                                    } else {
+                                        reply = PathQuery::BuildPathErr(PathQuery::ErrFailed);
+                                    }
+                                    sendBytes(reply.data(), (DWORD)reply.size());
+                                    break;
+                                }
+                                case FrameParser::Event::PathInvalid: {
+                                    std::string reply = PathQuery::BuildPathErr(PathQuery::ErrNotFound);
+                                    sendBytes(reply.data(), (DWORD)reply.size());
                                     break;
                                 }
                                 case FrameParser::Event::None:
