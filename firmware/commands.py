@@ -324,57 +324,23 @@ def execute_command(line, disp, term):
             else:
                 runner.run_script(fname, disp, term)
 
-    elif raw == "sys -u":
+    elif raw == "nuke":
+        if not tui.confirm_prompt(term, "DELETE ALL FILES? Y/N"):
+            term.push_line("NUKE_CANCELED")
+        elif files.nuke_all():
+            term.push_line("ALL_FILES_DELETED")
+        else:
+            term.push_line("NUKE_FAILED")
+
+    elif raw == "update":
         try:
             os.remove("/main.py")
-            try:
-                os.remove("/font8x8.py")
-            except Exception:
-                pass
-            try:
-                os.remove("/display.py")
-            except Exception:
-                pass
-            try:
-                os.remove("/terminal.py")
-            except Exception:
-                pass
-            try:
-                os.remove("/protocol.py")
-            except Exception:
-                pass
-            try:
-                os.remove("/runner.py")
-            except Exception:
-                pass
-            try:
-                os.remove("/config.py")
-            except Exception:
-                pass
-            try:
-                os.remove("/history.py")
-            except Exception:
-                pass
-            try:
-                os.remove("/tui.py")
-            except Exception:
-                pass
-            try:
-                os.remove("/files.py")
-            except Exception:
-                pass
-            try:
-                os.remove("/transfer.py")
-            except Exception:
-                pass
-            try:
-                os.remove("/cmdline.py")
-            except Exception:
-                pass
-            try:
-                os.remove("/commands.py")
-            except Exception:
-                pass
+            for fname in PROTECTED:
+                if fname != "main.py":
+                    try:
+                        os.remove("/" + fname)
+                    except Exception:
+                        pass
         except Exception:
             term.push_line("UPDATE_FAILED")
         else:

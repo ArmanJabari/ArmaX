@@ -117,6 +117,32 @@ def remove_dir(term, name):
         term.push_line(f"RM_FAILED: {name}")
 
 
+def nuke_all():
+    try:
+        os.chdir("/")
+        entries = list(os.ilistdir("/"))
+    except Exception:
+        return False
+
+    ok = True
+    for entry in entries:
+        name = entry[0]
+        if is_protected(name):
+            continue
+        full = "/" + name
+        try:
+            if entry[1] == 0x4000:
+                if tree_has_protected(full):
+                    ok = False
+                else:
+                    remove_tree(full)
+            else:
+                os.remove(full)
+        except Exception:
+            ok = False
+    return ok
+
+
 def find_file(name):
     for entry in os.ilistdir():
         if not (entry[1] & 0x4000) and entry[0] == name:

@@ -26,7 +26,8 @@ COMMANDS = (
     "upload ",
     "download ",
     "clear",
-    "sys -u",
+    "nuke",
+    "update",
     "help",
 )
 
@@ -60,6 +61,7 @@ HELP = (
     "upload <addr>   Upload File From PC",
     "download <name> Download File To PC",
     "clear           Clear Screen",
-    "sys -u          Update Firmware",
+    "nuke            Delete All Files",
+    "update          Update Firmware",
     "help            This List",
 )
