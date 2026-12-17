@@ -15,7 +15,8 @@ public:
         DownloadRequested,
         DownloadInvalid,
         PathRequested,
-        PathInvalid
+        PathInvalid,
+        UpdateRequested
     };
 
     FrameParser()
@@ -24,7 +25,7 @@ public:
           dirtyLeft(0),
           rowIndex(0),
           bytePos(0),
-          spinnerX(88),
+          spinnerX(8),
           spinnerY(8),
           downloadSize(0) {
         uploadBuf[0] = 0;
@@ -86,6 +87,9 @@ public:
                 } else if (b == FRAME_CMD_PATH) {
                     pathLine.clear();
                     state = State::PathLine;
+                } else if (b == FRAME_CMD_UPDATE) {
+                    state = State::WaitMagic1;
+                    return Event::UpdateRequested;
                 } else {
                     state = (b == FRAME_MAGIC1) ? State::WaitMagic2 : State::WaitMagic1;
                 }

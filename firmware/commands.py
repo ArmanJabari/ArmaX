@@ -1,3 +1,4 @@
+import sys
 import machine
 import gc
 import os
@@ -344,6 +345,7 @@ def execute_command(line, disp, term):
         except Exception:
             term.push_line("UPDATE_FAILED")
         else:
+            sys.stdout.buffer.write(b"\xAA\x55\x06")
             term.push_line("UPDATING")
             term.render(show_cursor=False)
             time.sleep_ms(50)

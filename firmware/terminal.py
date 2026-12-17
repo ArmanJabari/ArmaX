@@ -49,13 +49,13 @@ class Terminal:
 
         input_start = len(rows)
         visual_cursor = self.cursor_pos
-        spinner_pos = (self.OX + 80, self.OY)
+        spinner_pos = (self.OX, self.OY)
 
         if uploading:
-            rows.append(("UPLOADING ", False, 1))
+            rows.append(("UPLOADING", False, 1))
             show_cursor = False
         elif downloading:
-            rows.append(("DOWNLOADING ", False, 2))
+            rows.append(("DOWNLOADING", False, 2))
             show_cursor = False
         elif not show_cursor:
             if self.incoming_buf:
@@ -97,11 +97,11 @@ class Terminal:
         for idx in visible:
             txt, has_prompt, mode = rows[idx]
             if mode == 1:
-                disp.text("UPLOADING ", self.OX, y, 1, 0)
-                spinner_pos = (self.OX + 80, y)
+                disp.text("UPLOADING", self.OX + 16, y, 1, 0)
+                spinner_pos = (self.OX, y)
             elif mode == 2:
-                disp.text("DOWNLOADING ", self.OX, y, 1, 0)
-                spinner_pos = (self.OX + 96, y)
+                disp.text("DOWNLOADING", self.OX + 16, y, 1, 0)
+                spinner_pos = (self.OX, y)
             else:
                 if has_prompt:
                     disp.text(">", self.OX, y, 1, 0)

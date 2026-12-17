@@ -39,3 +39,4 @@ static const uint8_t         FRAME_CMD_FULL = 0x02;
 static const uint8_t         FRAME_CMD_UPLOAD = 0x03;
 static const uint8_t         FRAME_CMD_DOWNLOAD = 0x04;
 static const uint8_t         FRAME_CMD_PATH = 0x05;
+static const uint8_t         FRAME_CMD_UPDATE = 0x06;

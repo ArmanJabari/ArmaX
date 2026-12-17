@@ -400,6 +400,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     std::mutex serialMutex;
     HANDLE pendingSerial = INVALID_HANDLE_VALUE;
     std::string pendingPort = "";
+    bool isUpdating = false;
 
     int menuBoardCursor = 0;
     int menuVersionCursor = 0;
@@ -511,6 +512,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 connectedPort = pendingPort;
                 pendingSerial = INVALID_HANDLE_VALUE;
                 pendingPort.clear();
+                isUpdating = false;
                 fileUpload.Reset();
                 fileDownload.Reset();
                 parser.Reset();
@@ -599,6 +601,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                                     sendBytes(reply.data(), (DWORD)reply.size());
                                     break;
                                 }
+                                case FrameParser::Event::UpdateRequested:
+                                    isUpdating = true;
+                                    break;
                                 case FrameParser::Event::None:
                                     break;
                             }
@@ -631,9 +636,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             FwStatus status = fwCtx.status.load();
             if (status != prevFwStatus) {
                 if (status == FwStatus::SelectBoard) {
+                    isUpdating = false;
                     menuBoardCursor = 0;
                     menuEnterSkipFrames = 2;
                 } else if (status == FwStatus::SelectVersion) {
+                    isUpdating = false;
                     menuVersionCursor = 0;
                     menuEnterSkipFrames = 2;
                 }
@@ -829,19 +836,21 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
                         if (status == FwStatus::Installing) {
                             ImVec2 ioPos(o.x, floorf(vo.y + 98.0f * scale));
-                            DrawStatusText(dl, ioPos, "INSTALLING ", scale, white);
-                            DrawSpinner(dl, ImVec2(ioPos.x + 88.0f * scale, ioPos.y), scale, white, 6.0f);
+                            DrawSpinner(dl, ioPos, scale, white, 6.0f);
+                            DrawStatusText(dl, ImVec2(ioPos.x + 16.0f * scale, ioPos.y), "INSTALLING", scale, white);
                         }
                     }
-                } else if (status == FwStatus::Installing) {
-                    DrawStatusText(dl, o, "INSTALLING ", scale, white);
-                    DrawSpinner(dl, ImVec2(o.x + 88.0f * scale, o.y), scale, white, 6.0f);
                 } else if (status == FwStatus::NoFirmware) {
-                    DrawStatusText(dl, o, "NO FW FILE ", scale, white);
-                    DrawSpinner(dl, ImVec2(o.x + 88.0f * scale, o.y), scale, white, 6.0f);
+                    DrawStatusText(dl, o, "! NO FW FILE", scale, white);
+                } else if (isUpdating) {
+                    DrawSpinner(dl, o, scale, white, 6.0f);
+                    DrawStatusText(dl, ImVec2(o.x + 16.0f * scale, o.y), "UPDATING", scale, white);
+                } else if (status == FwStatus::Installing) {
+                    DrawSpinner(dl, o, scale, white, 6.0f);
+                    DrawStatusText(dl, ImVec2(o.x + 16.0f * scale, o.y), "INSTALLING", scale, white);
                 } else {
-                    DrawStatusText(dl, o, "FINDING ", scale, white);
-                    DrawSpinner(dl, ImVec2(o.x + 64.0f * scale, o.y), scale, white, 6.0f);
+                    DrawSpinner(dl, o, scale, white, 6.0f);
+                    DrawStatusText(dl, ImVec2(o.x + 16.0f * scale, o.y), "FINDING", scale, white);
                 }
             } else if (g_DisplayTex) {
                 ImVec2 p0 = vp->WorkPos;
