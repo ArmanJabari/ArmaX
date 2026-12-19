@@ -1,6 +1,4 @@
 #include <windows.h>
-#include <shellapi.h>
-#include <dwmapi.h>
 #include <cstdint>
 #include <cstring>
 #include <cmath>
@@ -9,15 +7,12 @@
 #include <mutex>
 #include <atomic>
 
-#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
-#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
-#endif
-
 #include "imgui.h"
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx9.h"
 #include "Font8x8.h"
 #include "DisplayDX9.h"
+#include "WindowWin32.h"
 #include "FwInstaller.h"
 #include "FileUpload.h"
 #include "FileDownload.h"
@@ -25,148 +20,18 @@
 #include "FrameParser.h"
 #include "PathQuery.h"
 
-static UINT        g_ResizeWidth = 0, g_ResizeHeight = 0;
-static std::string g_DroppedFilePath;
-
-extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
-
-static int GetInitialScale() {
-    HDC hdc = GetDC(NULL);
-    int dpi = 96;
-    if (hdc) {
-        dpi = GetDeviceCaps(hdc, LOGPIXELSX);
-        ReleaseDC(NULL, hdc);
-    }
-    int scale = (dpi + 48) / 96;
-    if (scale < 1) scale = 1;
-    if (scale > 3) scale = 3;
-    return scale;
-}
-
-static void ResizeClientArea(HWND hwnd, DWORD style, int clientW, int clientH, bool preservePos) {
-    RECT wr = { 0, 0, clientW, clientH };
-    AdjustWindowRect(&wr, style, FALSE);
-    int winW = wr.right - wr.left;
-    int winH = wr.bottom - wr.top;
-
-    RECT curWin = { 100, 100, 100 + winW, 100 + winH };
-    RECT curClient = { 0, 0, 0, 0 };
-    if (GetWindowRect(hwnd, &curWin) && GetClientRect(hwnd, &curClient)) {
-        int frameW = (curWin.right - curWin.left) - (curClient.right - curClient.left);
-        int frameH = (curWin.bottom - curWin.top) - (curClient.bottom - curClient.top);
-        winW = clientW + frameW;
-        winH = clientH + frameH;
-    }
-
-    int x = preservePos ? curWin.left : 100;
-    int y = preservePos ? curWin.top : 100;
-
-    HMONITOR hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO mi = { sizeof(MONITORINFO) };
-    if (GetMonitorInfoA(hMon, &mi)) {
-        if (x + winW > mi.rcWork.right)  x = mi.rcWork.right - winW;
-        if (y + winH > mi.rcWork.bottom) y = mi.rcWork.bottom - winH;
-        if (x < mi.rcWork.left)          x = mi.rcWork.left;
-        if (y < mi.rcWork.top)           y = mi.rcWork.top;
-    }
-
-    SetWindowPos(hwnd, NULL, x, y, winW, winH, SWP_NOZORDER | SWP_NOACTIVATE);
-}
-
-LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam))
-        return true;
-
-    switch (msg) {
-        case WM_DROPFILES: {
-            HDROP hDrop = (HDROP)wParam;
-            char filePath[MAX_PATH] = { 0 };
-            if (DragQueryFileA(hDrop, 0, filePath, MAX_PATH) > 0) {
-                g_DroppedFilePath = filePath;
-            }
-            DragFinish(hDrop);
-            return 0;
-        }
-        case WM_SIZE:
-            if (wParam != SIZE_MINIMIZED) {
-                g_ResizeWidth = LOWORD(lParam);
-                g_ResizeHeight = HIWORD(lParam);
-            }
-            return 0;
-        case WM_MENUCHAR:
-            return MAKELRESULT(0, MNC_CLOSE);
-        case WM_SYSCOMMAND:
-            if ((wParam & 0xfff0) == SC_KEYMENU)
-                return 0;
-            break;
-        case WM_DESTROY:
-            PostQuitMessage(0);
-            return 0;
-    }
-    return DefWindowProc(hWnd, msg, wParam, lParam);
-}
-
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
-    ImGui_ImplWin32_EnableDpiAwareness();
-
-    char iconPath[MAX_PATH];
-    GetModuleFileNameA(NULL, iconPath, MAX_PATH);
-    char* slash = strrchr(iconPath, '\\');
-    if (slash) {
-        *(slash + 1) = '\0';
-        strncat(iconPath, "assets\\icon.ico", sizeof(iconPath) - strlen(iconPath) - 1);
-    }
-
-    HICON hIconBig = (HICON)LoadImageA(NULL, iconPath, IMAGE_ICON,
-                                       GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_LOADFROMFILE);
-    HICON hIconSmall = (HICON)LoadImageA(NULL, iconPath, IMAGE_ICON,
-                                         GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE);
-
-    WNDCLASSEXA wc = { sizeof(WNDCLASSEXA), CS_CLASSDC, WndProc, 0L, 0L, hInstance, hIconBig, NULL, NULL, NULL, "Armax-Display", hIconSmall };
-    RegisterClassExA(&wc);
-
-    int currentScale = GetInitialScale();
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT wr = { 0, 0, BASE_WIDTH * currentScale, BASE_HEIGHT * currentScale };
-    AdjustWindowRect(&wr, style, FALSE);
-
-    HWND hwnd = CreateWindowA(wc.lpszClassName, "Armax-Display", style, 100, 100,
-                              wr.right - wr.left, wr.bottom - wr.top, NULL, NULL, wc.hInstance, NULL);
-    if (!hwnd) {
-        UnregisterClassA(wc.lpszClassName, wc.hInstance);
+    WindowWin32 window;
+    if (!window.Create(hInstance, "Armax-Display"))
         return 1;
-    }
-
-    ResizeClientArea(hwnd, style, BASE_WIDTH * currentScale, BASE_HEIGHT * currentScale, false);
-
-    DragAcceptFiles(hwnd, TRUE);
-
-    BOOL darkMode = TRUE;
-    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkMode, sizeof(darkMode));
-
-    SendMessageA(hwnd, WM_SETICON, ICON_BIG, (LPARAM)hIconBig);
-    SendMessageA(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hIconSmall);
 
     DisplayDX9 display;
-    if (!display.Create(hwnd, (UINT)(BASE_WIDTH * currentScale), (UINT)(BASE_HEIGHT * currentScale))) {
-        DestroyWindow(hwnd);
-        UnregisterClassA(wc.lpszClassName, wc.hInstance);
+    if (!display.Create(window.Handle(), (UINT)(BASE_WIDTH * window.Scale()), (UINT)(BASE_HEIGHT * window.Scale())))
         return 1;
-    }
-    g_ResizeWidth = g_ResizeHeight = 0;
 
-    auto applyWindowScale = [&](int newScale) {
-        if (newScale < 1) newScale = 1;
-        if (newScale > 3) newScale = 3;
-        if (newScale == currentScale)
-            return;
-
-        currentScale = newScale;
-        ResizeClientArea(hwnd, style, BASE_WIDTH * currentScale, BASE_HEIGHT * currentScale, true);
-    };
-
-    ShowWindow(hwnd, SW_SHOWDEFAULT);
-    UpdateWindow(hwnd);
+    UINT initW = 0, initH = 0;
+    window.ConsumeResize(initW, initH);
+    window.Show();
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -174,7 +39,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     io.IniFilename = NULL;
     ImGui::StyleColorsDark();
 
-    ImGui_ImplWin32_Init(hwnd);
+    ImGui_ImplWin32_Init(window.Handle());
     ImGui_ImplDX9_Init(display.Device());
 
     const D3DCOLOR clear_col = D3DCOLOR_RGBA(15, 15, 15, 255);
@@ -269,10 +134,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             parser.MarkDirty();
         }
 
-        if (g_ResizeWidth != 0 && g_ResizeHeight != 0) {
-            UINT newW = g_ResizeWidth;
-            UINT newH = g_ResizeHeight;
-            g_ResizeWidth = g_ResizeHeight = 0;
+        if (window.ResizeWidth() != 0 && window.ResizeHeight() != 0) {
+            UINT newW = 0, newH = 0;
+            window.ConsumeResize(newW, newH);
             if (!display.Reset(newW, newH)) {
                 display.SetDeviceLost(true);
                 continue;
@@ -280,9 +144,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             parser.MarkDirty();
         }
 
-        if (!g_DroppedFilePath.empty()) {
-            std::string dropped = g_DroppedFilePath;
-            g_DroppedFilePath.clear();
+        if (window.HasDroppedFile()) {
+            std::string dropped = window.TakeDroppedFile();
             if (hSerial != INVALID_HANDLE_VALUE && !fileUpload.IsUploading() && !fileDownload.IsDownloading()) {
                 lastDroppedPath = dropped;
                 std::string pkt = PathQuery::BuildDropPath(dropped);
@@ -406,13 +269,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
         if (io.KeyAlt && !io.KeyCtrl) {
             if (ImGui::IsKeyPressed(ImGuiKey_1, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad1, false)) {
-                applyWindowScale(1);
+                window.ApplyScale(1);
                 io.InputQueueCharacters.resize(0);
             } else if (ImGui::IsKeyPressed(ImGuiKey_2, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad2, false)) {
-                applyWindowScale(2);
+                window.ApplyScale(2);
                 io.InputQueueCharacters.resize(0);
             } else if (ImGui::IsKeyPressed(ImGuiKey_3, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad3, false)) {
-                applyWindowScale(3);
+                window.ApplyScale(3);
                 io.InputQueueCharacters.resize(0);
             }
         }
@@ -673,10 +536,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     ImGui::DestroyContext();
 
     display.Cleanup();
-    UnregisterClassA(wc.lpszClassName, wc.hInstance);
-
-    if (hIconBig) DestroyIcon(hIconBig);
-    if (hIconSmall) DestroyIcon(hIconSmall);
+    window.Destroy();
 
     if (hSerial != INVALID_HANDLE_VALUE) {
         CloseHandle(hSerial);
