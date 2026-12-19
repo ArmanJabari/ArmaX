@@ -1,6 +1,5 @@
 #include <windows.h>
 #include <shellapi.h>
-#include <d3d9.h>
 #include <dwmapi.h>
 #include <cstdint>
 #include <cstring>
@@ -18,6 +17,7 @@
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx9.h"
 #include "Font8x8.h"
+#include "DisplayDX9.h"
 #include "FwInstaller.h"
 #include "FileUpload.h"
 #include "FileDownload.h"
@@ -25,68 +25,10 @@
 #include "FrameParser.h"
 #include "PathQuery.h"
 
-static LPDIRECT3D9           g_pD3D = NULL;
-static LPDIRECT3DDEVICE9     g_pd3dDevice = NULL;
-static LPDIRECT3DTEXTURE9    g_DisplayTex = NULL;
-static D3DPRESENT_PARAMETERS g_d3dpp = {};
-static bool                  g_DeviceLost = false;
-static UINT                  g_ResizeWidth = 0, g_ResizeHeight = 0;
-static std::string           g_DroppedFilePath;
+static UINT        g_ResizeWidth = 0, g_ResizeHeight = 0;
+static std::string g_DroppedFilePath;
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
-
-static void SetPointSamplerCallback(const ImDrawList*, const ImDrawCmd*) {
-    if (g_pd3dDevice) {
-        g_pd3dDevice->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
-        g_pd3dDevice->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-        g_pd3dDevice->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-    }
-}
-
-static bool CreateDisplayTexture() {
-    if (g_DisplayTex) {
-        g_DisplayTex->Release();
-        g_DisplayTex = NULL;
-    }
-    if (!g_pd3dDevice)
-        return false;
-    HRESULT hr = g_pd3dDevice->CreateTexture(
-        BASE_WIDTH, BASE_HEIGHT, 1, D3DUSAGE_DYNAMIC,
-        D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_DisplayTex, NULL
-    );
-    return SUCCEEDED(hr) && g_DisplayTex != NULL;
-}
-
-static void UpdateDisplayTexture(const uint8_t* fb) {
-    if (!g_DisplayTex)
-        return;
-    D3DLOCKED_RECT lr;
-    if (FAILED(g_DisplayTex->LockRect(0, &lr, NULL, D3DLOCK_DISCARD)))
-        return;
-
-    const uint32_t colOff = D3DCOLOR_ARGB(255, 15, 15, 15);
-    const uint32_t colOn  = D3DCOLOR_ARGB(255, 255, 255, 255);
-
-    uint8_t* dstBase = reinterpret_cast<uint8_t*>(lr.pBits);
-    for (int y = 0; y < BASE_HEIGHT; y++) {
-        uint32_t* dstRow = reinterpret_cast<uint32_t*>(dstBase + y * lr.Pitch);
-        const uint8_t* srcRow = fb + y * FB_ROW_BYTES;
-        for (int b = 0; b < FB_ROW_BYTES; b++) {
-            uint8_t byteVal = srcRow[b];
-            int xBase = b << 3;
-            dstRow[xBase + 0] = (byteVal & 0x80) ? colOn : colOff;
-            dstRow[xBase + 1] = (byteVal & 0x40) ? colOn : colOff;
-            dstRow[xBase + 2] = (byteVal & 0x20) ? colOn : colOff;
-            dstRow[xBase + 3] = (byteVal & 0x10) ? colOn : colOff;
-            dstRow[xBase + 4] = (byteVal & 0x08) ? colOn : colOff;
-            dstRow[xBase + 5] = (byteVal & 0x04) ? colOn : colOff;
-            dstRow[xBase + 6] = (byteVal & 0x02) ? colOn : colOff;
-            dstRow[xBase + 7] = (byteVal & 0x01) ? colOn : colOff;
-        }
-    }
-
-    g_DisplayTex->UnlockRect(0);
-}
 
 static int GetInitialScale() {
     HDC hdc = GetDC(NULL);
@@ -129,53 +71,6 @@ static void ResizeClientArea(HWND hwnd, DWORD style, int clientW, int clientH, b
     }
 
     SetWindowPos(hwnd, NULL, x, y, winW, winH, SWP_NOZORDER | SWP_NOACTIVATE);
-}
-
-static bool CreateDevice(HWND hwnd, UINT width, UINT height) {
-    g_pD3D = Direct3DCreate9(D3D_SDK_VERSION);
-    if (!g_pD3D)
-        return false;
-
-    ZeroMemory(&g_d3dpp, sizeof(g_d3dpp));
-    g_d3dpp.Windowed = TRUE;
-    g_d3dpp.SwapEffect = D3DSWAPEFFECT_DISCARD;
-    g_d3dpp.BackBufferWidth = width;
-    g_d3dpp.BackBufferHeight = height;
-    g_d3dpp.BackBufferFormat = D3DFMT_UNKNOWN;
-    g_d3dpp.EnableAutoDepthStencil = FALSE;
-    g_d3dpp.PresentationInterval = D3DPRESENT_INTERVAL_ONE;
-
-    if (g_pD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd,
-                             D3DCREATE_HARDWARE_VERTEXPROCESSING, &g_d3dpp, &g_pd3dDevice) >= 0) {
-        return CreateDisplayTexture();
-    }
-    if (g_pD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd,
-                             D3DCREATE_SOFTWARE_VERTEXPROCESSING, &g_d3dpp, &g_pd3dDevice) >= 0) {
-        return CreateDisplayTexture();
-    }
-
-    g_pD3D->Release();
-    g_pD3D = NULL;
-    return false;
-}
-
-static void CleanupDevice() {
-    if (g_DisplayTex) { g_DisplayTex->Release(); g_DisplayTex = NULL; }
-    if (g_pd3dDevice) { g_pd3dDevice->Release(); g_pd3dDevice = NULL; }
-    if (g_pD3D)       { g_pD3D->Release();       g_pD3D = NULL; }
-}
-
-static bool ResetDevice() {
-    if (g_DisplayTex) {
-        g_DisplayTex->Release();
-        g_DisplayTex = NULL;
-    }
-    ImGui_ImplDX9_InvalidateDeviceObjects();
-    HRESULT hr = g_pd3dDevice->Reset(&g_d3dpp);
-    if (FAILED(hr))
-        return false;
-    ImGui_ImplDX9_CreateDeviceObjects();
-    return CreateDisplayTexture();
 }
 
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -252,7 +147,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     SendMessageA(hwnd, WM_SETICON, ICON_BIG, (LPARAM)hIconBig);
     SendMessageA(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hIconSmall);
 
-    if (!CreateDevice(hwnd, (UINT)(BASE_WIDTH * currentScale), (UINT)(BASE_HEIGHT * currentScale))) {
+    DisplayDX9 display;
+    if (!display.Create(hwnd, (UINT)(BASE_WIDTH * currentScale), (UINT)(BASE_HEIGHT * currentScale))) {
         DestroyWindow(hwnd);
         UnregisterClassA(wc.lpszClassName, wc.hInstance);
         return 1;
@@ -279,7 +175,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     ImGui::StyleColorsDark();
 
     ImGui_ImplWin32_Init(hwnd);
-    ImGui_ImplDX9_Init(g_pd3dDevice);
+    ImGui_ImplDX9_Init(display.Device());
 
     const D3DCOLOR clear_col = D3DCOLOR_RGBA(15, 15, 15, 255);
 
@@ -365,28 +261,20 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             continue;
         }
 
-        if (g_DeviceLost) {
-            HRESULT hr = g_pd3dDevice->TestCooperativeLevel();
-            if (hr == D3DERR_DEVICELOST) {
+        if (display.IsDeviceLost()) {
+            if (!display.RecoverLostDevice()) {
                 Sleep(10);
                 continue;
             }
-            if (hr == D3DERR_DEVICENOTRESET) {
-                if (!ResetDevice()) {
-                    Sleep(10);
-                    continue;
-                }
-                parser.MarkDirty();
-            }
-            g_DeviceLost = false;
+            parser.MarkDirty();
         }
 
         if (g_ResizeWidth != 0 && g_ResizeHeight != 0) {
-            g_d3dpp.BackBufferWidth = g_ResizeWidth;
-            g_d3dpp.BackBufferHeight = g_ResizeHeight;
+            UINT newW = g_ResizeWidth;
+            UINT newH = g_ResizeHeight;
             g_ResizeWidth = g_ResizeHeight = 0;
-            if (!ResetDevice()) {
-                g_DeviceLost = true;
+            if (!display.Reset(newW, newH)) {
+                display.SetDeviceLost(true);
                 continue;
             }
             parser.MarkDirty();
@@ -660,11 +548,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         }
 
         if (hSerial != INVALID_HANDLE_VALUE && parser.IsDirty()) {
-            UpdateDisplayTexture(parser.Framebuffer());
+            display.UpdateTexture(parser.Framebuffer());
             parser.ClearDirty();
         }
 
-        int renderScale = (int)(g_d3dpp.BackBufferWidth / BASE_WIDTH);
+        int renderScale = (int)(display.BackBufferWidth() / BASE_WIDTH);
         if (renderScale < 1) renderScale = 1;
         const float scale = (float)renderScale;
 
@@ -749,12 +637,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                     DrawSpinner(dl, o, scale, white, 6.0f);
                     DrawStatusText(dl, ImVec2(o.x + 16.0f * scale, o.y), "FINDING", scale, white);
                 }
-            } else if (g_DisplayTex) {
+            } else if (display.Texture()) {
                 ImVec2 p0 = vp->WorkPos;
                 ImVec2 p1(vp->WorkPos.x + vp->WorkSize.x, vp->WorkPos.y + vp->WorkSize.y);
-                dl->AddCallback(SetPointSamplerCallback, nullptr);
-                dl->AddImage((ImTextureID)g_DisplayTex, p0, p1);
-                dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+                display.DrawFramebuffer(dl, p0, p1);
 
                 if (fileUpload.IsUploading() || fileDownload.IsDownloading()) {
                     ImVec2 sp(floorf(p0.x + parser.SpinnerX() * scale), floorf(p0.y + parser.SpinnerY() * scale));
@@ -768,15 +654,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
         ImGui::Render();
 
-        g_pd3dDevice->Clear(0, NULL, D3DCLEAR_TARGET, clear_col, 1.0f, 0);
-        if (g_pd3dDevice->BeginScene() >= 0) {
-            ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
-            g_pd3dDevice->EndScene();
-        }
-
-        HRESULT result = g_pd3dDevice->Present(NULL, NULL, NULL, NULL);
-        if (result == D3DERR_DEVICELOST)
-            g_DeviceLost = true;
+        display.RenderAndPresent(clear_col);
     }
 
     stopWorker.store(true);
@@ -794,7 +672,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
 
-    CleanupDevice();
+    display.Cleanup();
     UnregisterClassA(wc.lpszClassName, wc.hInstance);
 
     if (hIconBig) DestroyIcon(hIconBig);
