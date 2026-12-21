@@ -42,6 +42,23 @@ public:
         { "V1.26.0 (RECOMMENDED)", "20250809", "v1.26.0" }
     };
 
+    static constexpr const char* FW_FILES[] = {
+        "font8x8.py",
+        "display.py",
+        "terminal.py",
+        "protocol.py",
+        "runner.py",
+        "config.py",
+        "history.py",
+        "tui.py",
+        "files.py",
+        "transfer.py",
+        "cmdline.py",
+        "commands.py",
+        "main.py"
+    };
+    static constexpr size_t FW_FILE_COUNT = sizeof(FW_FILES) / sizeof(FW_FILES[0]);
+
     static HANDLE ScanOrInstall(std::string& foundPortName, FwInstallContext& ctx, std::atomic<bool>& stopWorker) {
         std::vector<std::string> ports = GetActivePicoPorts();
         if (ports.empty()) {
@@ -101,20 +118,8 @@ public:
                 return hSerial;
             }
 
-            std::vector<unsigned char> fontData;
-            std::vector<unsigned char> displayData;
-            std::vector<unsigned char> terminalData;
-            std::vector<unsigned char> protocolData;
-            std::vector<unsigned char> runnerData;
-            std::vector<unsigned char> configData;
-            std::vector<unsigned char> historyData;
-            std::vector<unsigned char> tuiData;
-            std::vector<unsigned char> filesData;
-            std::vector<unsigned char> transferData;
-            std::vector<unsigned char> cmdlineData;
-            std::vector<unsigned char> commandsData;
-            std::vector<unsigned char> mainData;
-            if (!LoadFirmwareFile("font8x8.py", fontData) || !LoadFirmwareFile("display.py", displayData) || !LoadFirmwareFile("terminal.py", terminalData) || !LoadFirmwareFile("protocol.py", protocolData) || !LoadFirmwareFile("runner.py", runnerData) || !LoadFirmwareFile("config.py", configData) || !LoadFirmwareFile("history.py", historyData) || !LoadFirmwareFile("tui.py", tuiData) || !LoadFirmwareFile("files.py", filesData) || !LoadFirmwareFile("transfer.py", transferData) || !LoadFirmwareFile("cmdline.py", cmdlineData) || !LoadFirmwareFile("commands.py", commandsData) || !LoadFirmwareFile("main.py", mainData)) {
+            std::vector<LoadedFwFile> fwFiles;
+            if (!LoadAllFirmwareFiles(fwFiles)) {
                 ctx.status.store(FwStatus::NoFirmware);
                 CloseHandle(hSerial);
                 return INVALID_HANDLE_VALUE;
@@ -122,7 +127,7 @@ public:
 
             ctx.status.store(FwStatus::Installing);
 
-            if (UploadFirmwareFiles(hSerial, fontData, displayData, terminalData, protocolData, runnerData, configData, historyData, tuiData, filesData, transferData, cmdlineData, commandsData, mainData)) {
+            if (UploadFirmwareFiles(hSerial, fwFiles)) {
                 for (int attempt = 0; attempt < 12; attempt++) {
                     if (TryIdentify(hSerial)) {
                         ConfigurePort(hSerial, true);
@@ -144,6 +149,11 @@ public:
     }
 
 private:
+    struct LoadedFwFile {
+        const char* name;
+        std::vector<unsigned char> data;
+    };
+
     static bool FindBootselDrive(std::string& outRoot, bool& outIsPico2) {
         DWORD mask = GetLogicalDrives();
         for (int i = 0; i < 26; i++) {
@@ -391,6 +401,20 @@ private:
         return !outData.empty();
     }
 
+    static bool LoadAllFirmwareFiles(std::vector<LoadedFwFile>& outFiles) {
+        outFiles.clear();
+        outFiles.reserve(FW_FILE_COUNT);
+
+        for (size_t i = 0; i < FW_FILE_COUNT; i++) {
+            std::vector<unsigned char> data;
+            if (!LoadFirmwareFile(FW_FILES[i], data))
+                return false;
+            outFiles.push_back({ FW_FILES[i], std::move(data) });
+        }
+
+        return true;
+    }
+
     static bool ReadUntil(HANDLE hSerial, const std::string& target, ULONGLONG maxWaitMs, std::string* outAccum = nullptr) {
         std::string accum;
         ULONGLONG start = GetTickCount64();
@@ -497,48 +521,14 @@ private:
         return ExecRawCommand(hSerial, "f.flush(); f.close()");
     }
 
-    static bool UploadFirmwareFiles(HANDLE hSerial, const std::vector<unsigned char>& fontData, const std::vector<unsigned char>& displayData, const std::vector<unsigned char>& terminalData, const std::vector<unsigned char>& protocolData, const std::vector<unsigned char>& runnerData, const std::vector<unsigned char>& configData, const std::vector<unsigned char>& historyData, const std::vector<unsigned char>& tuiData, const std::vector<unsigned char>& filesData, const std::vector<unsigned char>& transferData, const std::vector<unsigned char>& cmdlineData, const std::vector<unsigned char>& commandsData, const std::vector<unsigned char>& mainData) {
+    static bool UploadFirmwareFiles(HANDLE hSerial, const std::vector<LoadedFwFile>& files) {
         if (!EnterRawRepl(hSerial))
             return false;
 
-        if (!UploadSingleRaw(hSerial, "font8x8.py", fontData))
-            return false;
-
-        if (!UploadSingleRaw(hSerial, "display.py", displayData))
-            return false;
-
-        if (!UploadSingleRaw(hSerial, "terminal.py", terminalData))
-            return false;
-
-        if (!UploadSingleRaw(hSerial, "protocol.py", protocolData))
-            return false;
-
-        if (!UploadSingleRaw(hSerial, "runner.py", runnerData))
-            return false;
-
-        if (!UploadSingleRaw(hSerial, "config.py", configData))
-            return false;
-
-        if (!UploadSingleRaw(hSerial, "history.py", historyData))
-            return false;
-
-        if (!UploadSingleRaw(hSerial, "tui.py", tuiData))
-            return false;
-
-        if (!UploadSingleRaw(hSerial, "files.py", filesData))
-            return false;
-
-        if (!UploadSingleRaw(hSerial, "transfer.py", transferData))
-            return false;
-
-        if (!UploadSingleRaw(hSerial, "cmdline.py", cmdlineData))
-            return false;
-
-        if (!UploadSingleRaw(hSerial, "commands.py", commandsData))
-            return false;
-
-        if (!UploadSingleRaw(hSerial, "main.py", mainData))
-            return false;
+        for (const auto& f : files) {
+            if (!UploadSingleRaw(hSerial, f.name, f.data))
+                return false;
+        }
 
         DWORD written = 0;
         const char exitRaw = '\x02';
