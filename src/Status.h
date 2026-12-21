@@ -7,6 +7,10 @@
 #include "FwInstaller.h"
 #include "Protocol.h"
 
+#ifdef DrawStatusText
+#undef DrawStatusText
+#endif
+
 class Status {
 public:
     void Update(FwInstallContext& fwCtx, bool& isUpdating) {
