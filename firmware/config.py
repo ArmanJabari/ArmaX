@@ -1,4 +1,4 @@
-PROTECTED = ("main.py", "font8x8.py", "display.py", "terminal.py", "protocol.py", "runner.py", "config.py", "history.py", "tui.py", "files.py", "transfer.py", "cmdline.py", "commands.py")
+PROTECTED = ("main.py", "font8x8.py", "display.py", "terminal.py", "protocol.py", "runner.py", "config.py", "history.py", "tui.py", "files.py", "transfer.py", "cmdline.py", "commands.py", "wifi.py")
 
 COMMANDS = (
     "led 0",
@@ -12,6 +12,10 @@ COMMANDS = (
     "disk -a",
     "disk -t",
     "uptime",
+    "wifi -l",
+    "wifi -c ",
+    "wifi -d",
+    "wifi -i",
     "cd ",
     "ls",
     "mk -f ",
@@ -44,6 +48,10 @@ HELP = (
     "disk -a         Used Disk",
     "disk -t         Total Disk",
     "uptime          Time Since Boot",
+    "wifi -l         Scan Networks",
+    "wifi -c <s> <p> Connect WiFi",
+    "wifi -d         Disconnect WiFi",
+    "wifi -i         WiFi Info",
     "cd <path>       Change Dir",
     "ls              List All",
     "ls -d           List Dirs",

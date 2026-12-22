@@ -55,6 +55,7 @@ public:
         "transfer.py",
         "cmdline.py",
         "commands.py",
+        "wifi.py",
         "main.py"
     };
     static constexpr size_t FW_FILE_COUNT = sizeof(FW_FILES) / sizeof(FW_FILES[0]);

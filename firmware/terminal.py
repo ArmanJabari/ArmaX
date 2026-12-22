@@ -17,6 +17,7 @@ class Terminal:
         self.incoming_buf = ""
         self.scroll_offset = 0
         self.last_blink = -1
+        self.status = None
 
     def push_line(self, text):
         self.history.append(text)
@@ -51,7 +52,10 @@ class Terminal:
         visual_cursor = self.cursor_pos
         spinner_pos = (self.OX, self.OY)
 
-        if uploading:
+        if self.status is not None:
+            rows.append((self.status, False, 3))
+            show_cursor = False
+        elif uploading:
             rows.append(("UPLOADING", False, 1))
             show_cursor = False
         elif downloading:
@@ -102,6 +106,9 @@ class Terminal:
             elif mode == 2:
                 disp.text("DOWNLOADING", self.OX + 16, y, 1, 0)
                 spinner_pos = (self.OX, y)
+            elif mode == 3:
+                disp.text(txt, self.OX + 16, y, 1, 0)
+                disp.spinner(self.OX, y, time.ticks_ms() // 166)
             else:
                 if has_prompt:
                     disp.text(">", self.OX, y, 1, 0)

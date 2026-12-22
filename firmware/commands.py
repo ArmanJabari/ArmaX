@@ -351,5 +351,9 @@ def execute_command(line, disp, term):
             time.sleep_ms(50)
             machine.reset()
 
+    elif raw == "wifi" or raw.startswith("wifi "):
+        import wifi
+        wifi.handle(line, term)
+
     else:
         term.push_line("UNKNOWN_COMMAND")
