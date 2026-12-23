@@ -18,10 +18,11 @@ The entire user interface, shell, and graphics framebuffer are rendered directly
 
 ## Current Features
 
-* **Auto-Provisioning:** Automatically detects your board, lets you select your Pico model and MicroPython release, downloads and flashes the firmware in `BOOTSEL` mode, and uploads `main.py` and `font8x8.py` with no external tools required.
+* **Auto-Provisioning:** Automatically detects your board, lets you select your Pico model and MicroPython release, downloads and flashes the firmware in `BOOTSEL` mode, and uploads the firmware files with no external tools required.
 * **Live `320x240` Framebuffer:** 1-bit monochrome rendering with an `8x8` pixel font, efficient dirty-row streaming over USB, and window scaling via `Alt+1` through `Alt+3`.
-* **Built-in Shell & File Manager:** Includes command history, `Tab` auto-completion, paginated output, and full file/directory management (`ls`, `cd`, `mk`, `rm`, `write`, `view`).
-* **Hardware Monitoring & Control:** Inspect CPU temperature, adjust clock frequency (`48`–`250` MHz), monitor RAM and flash usage, check uptime, and toggle the onboard LED.
+* **Built-in Shell & File Manager:** Includes command history, `Tab` auto-completion, paginated output, and full file/directory management (`ls`, `cd`, `mk`, `rm`, `mv`, `cp`, `write`, `view`).
+* **Hardware Monitoring & Control:** View CPU, RAM, and disk summaries with `cpu`, `ram`, and `disk`, adjust clock frequency (`48`–`250` MHz), check uptime, and toggle the onboard LED.
+* **WiFi:** Scan, connect, disconnect, and view connection info with `wifi` (Pico W / Pico 2 W only).
 * **Bidirectional File Transfer:** Drag and drop files onto the window to upload them to the Pico, or download files directly from the board to your PC.
 * **Python Script Execution:** Run `.py` scripts via `run` with direct access to the `display` API and keyboard input for building custom tools and mini-games.
 
