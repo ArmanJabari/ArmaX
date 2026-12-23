@@ -16,6 +16,35 @@ sensor_temp = machine.ADC(4)
 conversion_factor = 3.3 / 65535
 
 
+def cpu_temp():
+    voltage = sensor_temp.read_u16() * conversion_factor
+    return 27 - (voltage - 0.706) / 0.001721
+
+
+def usage(free, total):
+    free_kb = free // 1024
+    total_kb = total // 1024
+    return free_kb, total_kb - free_kb, total_kb, (free * 100) // total
+
+
+def ram_usage():
+    gc.collect()
+    free = gc.mem_free()
+    return usage(free, free + gc.mem_alloc())
+
+
+def disk_usage():
+    st = os.statvfs("/")
+    return usage(st[0] * st[3], st[0] * st[2])
+
+
+def push_usage(term, info):
+    free_kb, used_kb, total_kb, free_pct = info
+    term.push_line("FREE : %d KB (%d%%)" % (free_kb, free_pct))
+    term.push_line("USED : %d KB (%d%%)" % (used_kb, 100 - free_pct))
+    term.push_line("TOTAL: %d KB" % total_kb)
+
+
 def upload_file(term, size, name):
     if files.is_protected(name):
         term.push_line("PROTECTED FILE")
@@ -66,10 +95,11 @@ def execute_command(line, disp, term):
         led.value(0)
         term.push_line("LED_OFF")
 
+    elif raw == "cpu":
+        term.push_line("TEMP : %.1f C" % cpu_temp())
+        term.push_line("FREQ : %d MHZ" % (machine.freq() // 1000000))
     elif raw == "cpu -t":
-        reading = sensor_temp.read_u16() * conversion_factor
-        temperature = 27 - (reading - 0.706) / 0.001721
-        term.push_line(f"{temperature:.1f} C")
+        term.push_line("%.1f C" % cpu_temp())
     elif raw == "cpu -f":
         term.push_line(f"{machine.freq() // 1000000} MHZ")
     elif raw.startswith("cpu -f "):
@@ -83,26 +113,27 @@ def execute_command(line, disp, term):
         except Exception:
             term.push_line("INVALID_FREQ")
 
+    elif raw == "ram":
+        push_usage(term, ram_usage())
     elif raw == "ram -f":
-        free_m = gc.mem_free()
-        tot_m = free_m + gc.mem_alloc()
-        term.push_line(f"{free_m // 1024} KB ({(free_m * 100) // tot_m}%)")
+        free_kb, _, _, free_pct = ram_usage()
+        term.push_line("%d KB (%d%%)" % (free_kb, free_pct))
     elif raw == "ram -a":
-        alloc_m = gc.mem_alloc()
-        tot_m = gc.mem_free() + alloc_m
-        term.push_line(f"{alloc_m // 1024} KB ({(alloc_m * 100) // tot_m}%)")
+        _, used_kb, _, free_pct = ram_usage()
+        term.push_line("%d KB (%d%%)" % (used_kb, 100 - free_pct))
     elif raw == "ram -t":
-        term.push_line(f"{(gc.mem_free() + gc.mem_alloc()) // 1024} KB")
+        term.push_line("%d KB" % ram_usage()[2])
 
+    elif raw == "disk":
+        push_usage(term, disk_usage())
     elif raw == "disk -f":
-        stat = os.statvfs("/")
-        term.push_line(f"{(stat[0] * stat[3]) // 1024} KB ({(stat[3] * 100) // stat[2]}%)")
+        free_kb, _, _, free_pct = disk_usage()
+        term.push_line("%d KB (%d%%)" % (free_kb, free_pct))
     elif raw == "disk -a":
-        stat = os.statvfs("/")
-        term.push_line(f"{(stat[0] * (stat[2] - stat[3])) // 1024} KB ({((stat[2] - stat[3]) * 100) // stat[2]}%)")
+        _, used_kb, _, free_pct = disk_usage()
+        term.push_line("%d KB (%d%%)" % (used_kb, 100 - free_pct))
     elif raw == "disk -t":
-        stat = os.statvfs("/")
-        term.push_line(f"{(stat[0] * stat[2]) // 1024} KB")
+        term.push_line("%d KB" % disk_usage()[2])
 
     elif raw == "uptime":
         total = time.ticks_diff(time.ticks_ms(), boot) // 1000
