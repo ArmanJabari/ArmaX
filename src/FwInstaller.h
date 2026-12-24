@@ -3,7 +3,6 @@
 #include <windows.h>
 #include <string>
 #include <vector>
-#include <fstream>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -11,6 +10,7 @@
 #include "PicoPorts.h"
 #include "Protocol.h"
 #include "Uf2Flasher.h"
+#include "FwFiles.h"
 
 enum class FwStatus {
     Finding,
@@ -44,24 +44,6 @@ public:
         { "V1.26.1", "20250911", "v1.26.1" },
         { "V1.26.0 (RECOMMENDED)", "20250809", "v1.26.0" }
     };
-
-    static constexpr const char* FW_FILES[] = {
-        "font8x8.py",
-        "display.py",
-        "terminal.py",
-        "protocol.py",
-        "runner.py",
-        "config.py",
-        "history.py",
-        "tui.py",
-        "files.py",
-        "transfer.py",
-        "cmdline.py",
-        "commands.py",
-        "wifi.py",
-        "main.py"
-    };
-    static constexpr size_t FW_FILE_COUNT = sizeof(FW_FILES) / sizeof(FW_FILES[0]);
 
     static HANDLE ScanOrInstall(std::string& foundPortName, FwInstallContext& ctx, std::atomic<bool>& stopWorker) {
         std::vector<std::string> ports = PicoPorts::GetActive();
@@ -137,8 +119,8 @@ public:
                 return hSerial;
             }
 
-            std::vector<LoadedFwFile> fwFiles;
-            if (!LoadAllFirmwareFiles(fwFiles)) {
+            std::vector<FwFiles::LoadedFwFile> fwFiles;
+            if (!FwFiles::LoadAllFirmwareFiles(fwFiles)) {
                 ctx.status.store(FwStatus::NoFirmware);
                 CloseHandle(hSerial);
                 return INVALID_HANDLE_VALUE;
@@ -168,11 +150,6 @@ public:
     }
 
 private:
-    struct LoadedFwFile {
-        const char* name;
-        std::vector<unsigned char> data;
-    };
-
     static bool InstallMicroPython(FwInstallContext& ctx, const std::string& root, bool isPico2, int boardIdx, int verIdx) {
         if (verIdx < 0 || verIdx >= FW_VERSION_COUNT)
             verIdx = 0;
@@ -237,38 +214,6 @@ private:
             timeouts.WriteTotalTimeoutMultiplier = 0;
         }
         SetCommTimeouts(hSerial, &timeouts);
-        return true;
-    }
-
-    static bool LoadFirmwareFile(const char* fileName, std::vector<unsigned char>& outData) {
-        char fwPath[MAX_PATH];
-        GetModuleFileNameA(NULL, fwPath, MAX_PATH);
-        char* slash = strrchr(fwPath, '\\');
-        if (!slash)
-            return false;
-
-        *(slash + 1) = '\0';
-        std::string full = std::string(fwPath) + "firmware\\" + fileName;
-
-        std::ifstream file(full.c_str(), std::ios::binary);
-        if (!file.is_open())
-            return false;
-
-        outData.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-        return !outData.empty();
-    }
-
-    static bool LoadAllFirmwareFiles(std::vector<LoadedFwFile>& outFiles) {
-        outFiles.clear();
-        outFiles.reserve(FW_FILE_COUNT);
-
-        for (size_t i = 0; i < FW_FILE_COUNT; i++) {
-            std::vector<unsigned char> data;
-            if (!LoadFirmwareFile(FW_FILES[i], data))
-                return false;
-            outFiles.push_back({ FW_FILES[i], std::move(data) });
-        }
-
         return true;
     }
 
@@ -394,7 +339,7 @@ private:
         return ExecRawCommand(hSerial, "f.flush(); f.close()");
     }
 
-    static bool UploadFirmwareFiles(HANDLE hSerial, const std::vector<LoadedFwFile>& files) {
+    static bool UploadFirmwareFiles(HANDLE hSerial, const std::vector<FwFiles::LoadedFwFile>& files) {
         if (!EnterRawRepl(hSerial))
             return false;
 
