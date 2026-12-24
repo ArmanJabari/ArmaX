@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "Protocol.h"
+
 enum class FwStatus {
     Finding,
     SelectBoard,
@@ -62,6 +64,7 @@ public:
 
     static HANDLE ScanOrInstall(std::string& foundPortName, FwInstallContext& ctx, std::atomic<bool>& stopWorker) {
         std::vector<std::string> ports = GetActivePicoPorts();
+        bool flashed = false;
         if (ports.empty()) {
             std::string root;
             bool pico2 = false;
@@ -89,8 +92,10 @@ public:
                 int boardIdx = ctx.selectedBoard.load();
                 int verIdx = ctx.selectedVersion.load();
                 if (boardIdx >= 0 && verIdx >= 0) {
-                    if (InstallMicroPython(ctx, curRoot, curPico2, boardIdx, verIdx))
+                    if (InstallMicroPython(ctx, curRoot, curPico2, boardIdx, verIdx)) {
                         ports = GetActivePicoPorts();
+                        flashed = true;
+                    }
                     break;
                 }
 
@@ -112,7 +117,19 @@ public:
                 continue;
             }
 
-            if (TryIdentify(hSerial)) {
+            bool alive = TryIdentify(hSerial);
+            for (int attempt = 0; flashed && !alive && attempt < 5; attempt++) {
+                Sleep(150);
+                alive = TryIdentify(hSerial);
+            }
+
+            if (alive) {
+                if (flashed) {
+                    RequestUpdate(hSerial);
+                    CloseHandle(hSerial);
+                    return INVALID_HANDLE_VALUE;
+                }
+
                 ConfigurePort(hSerial, true);
                 foundPortName = port;
                 ctx.status.store(FwStatus::Connected);
@@ -446,6 +463,22 @@ private:
             return false;
 
         return ReadUntil(hSerial, "PICO_OK", 90);
+    }
+
+    static void RequestUpdate(HANDLE hSerial) {
+        std::string pkt = { (char)PKT_OUT_PREFIX, (char)PKT_OUT_KEY, (char)KEY_ESC };
+        for (const char* c = "update"; *c; c++) {
+            pkt += (char)PKT_OUT_PREFIX;
+            pkt += (char)PKT_OUT_CHAR;
+            pkt += *c;
+        }
+        pkt += (char)PKT_OUT_PREFIX;
+        pkt += (char)PKT_OUT_KEY;
+        pkt += (char)KEY_ENTER;
+
+        DWORD written = 0;
+        WriteFile(hSerial, pkt.data(), (DWORD)pkt.size(), &written, NULL);
+        Sleep(500);
     }
 
     static bool EnterRawRepl(HANDLE hSerial) {
