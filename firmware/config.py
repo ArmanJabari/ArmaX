@@ -1,3 +1,5 @@
+VERSION = "1.1.0"
+
 PROTECTED = ("main.py", "font8x8.py", "display.py", "terminal.py", "protocol.py", "runner.py", "config.py", "history.py", "tui.py", "files.py", "transfer.py", "cmdline.py", "commands.py", "wifi.py")
 
 COMMANDS = (
@@ -35,6 +37,7 @@ COMMANDS = (
     "clear",
     "nuke",
     "update",
+    "ver",
     "help",
 )
 
@@ -77,5 +80,6 @@ HELP = (
     "clear           Clear Screen",
     "nuke            Delete All Files",
     "update          Update Firmware",
+    "ver             Version Info",
     "help            This List",
 )

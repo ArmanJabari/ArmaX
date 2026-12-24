@@ -139,6 +139,12 @@ def execute_command(line, disp, term):
         total = time.ticks_diff(time.ticks_ms(), boot) // 1000
         term.push_line(f"{total // 3600:02d}:{(total // 60) % 60:02d}:{total % 60:02d}")
 
+    elif raw == "ver":
+        board = sys.implementation._machine.split(" with ")[0].replace("Raspberry Pi ", "").replace("Pico2", "Pico 2")
+        term.push_line("ARMAX : " + VERSION)
+        term.push_line("MPY   : %d.%d.%d" % sys.implementation.version[:3])
+        term.push_line("BOARD : " + board)
+
     elif raw.startswith("cd "):
         parts = line.split(None, 1)
         if len(parts) < 2 or not parts[1].strip():
